@@ -117,7 +117,8 @@ const num = (v, d, lo, hi) => {
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 function normSurface(raw, ids) {
-  if (!isObj(raw) || !Array.isArray(raw.corners) || raw.corners.length !== 4) return null;
+  // 꼭짓점 3~16개 (사각형 = 원근 면, 삼각형·다각형 = 모양대로 잘라 낸 면)
+  if (!isObj(raw) || !Array.isArray(raw.corners) || raw.corners.length < 3 || raw.corners.length > 16) return null;
   const corners = [];
   for (const p of raw.corners) {
     if (!Array.isArray(p) || p.length < 2) return null;

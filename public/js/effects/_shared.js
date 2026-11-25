@@ -135,6 +135,18 @@ function validQuad(c) {
   return Array.isArray(c) && c.length >= 4 &&
     c.slice(0, 4).every((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]));
 }
+// 면 모양(꼭짓점 3개 이상)이 쓸 만한지
+export function isPoly(c) {
+  return Array.isArray(c) && c.length >= 3 &&
+    c.every((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]));
+}
+// 면 모양 → 사각 틀 (사각형이면 그대로, 삼각형·다각형이면 감싸는 축 정렬 상자 — 렌더러와 같은 규칙)
+export function frameOf(c) {
+  if (c.length === 4) return c;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of c) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+}
 export function cornersOf(f) {
   const c = f.corners || (f.surface && f.surface.corners);
   return validQuad(c) ? c : UNIT;
@@ -315,12 +327,12 @@ export function shadeGlobal(f, depth) {
   ctx.globalCompositeOperation = 'source-over';
   ctx.fillStyle = '#000';
   for (const s of f.surfaces) {
-    if (!s || !validQuad(s.corners)) continue;
+    if (!s || !isPoly(s.corners)) continue;
     const k = 1 - faceShade(s.face, depth);
     if (k < 0.004) continue;
     ctx.globalAlpha = a0 * k;
     ctx.beginPath();
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < s.corners.length; i++) {
       const [x, y] = f.toPx(s.corners[i]);
       if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y);
     }

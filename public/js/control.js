@@ -51,6 +51,8 @@ const ICONS = {
   external: '<path d="M9.2 2.6h4.2v4.2M13.4 2.6L7.6 8.4"/><path d="M11.6 9.4v3.4a.8.8 0 0 1-.8.8H3.4a.8.8 0 0 1-.8-.8V5.4a.8.8 0 0 1 .8-.8h3.4"/>',
   cube: '<path d="M8 1.9l5.4 3.1v6L8 14.1 2.6 11V5z"/><path d="M2.6 5L8 8.1 13.4 5M8 8.1v6"/>',
   quad: '<path d="M3.2 4.2l9.4-1.4.8 10.2-10.8.6z"/>',
+  tri: '<path d="M8 2.4l6 10.8H2z"/>',
+  poly: '<path d="M8 1.9l5.4 3.1v6L8 14.1 2.6 11V5z"/>',
   image: '<rect x="2.2" y="3" width="11.6" height="10" rx="1.6"/><circle cx="6" cy="6.6" r="1.2"/><path d="M2.6 11.8l3.4-3.2 2.4 2.2 2-1.8 3 2.8"/>',
   video: '<rect x="2" y="4" width="8.6" height="8" rx="1.6"/><path d="M10.6 7l3.4-2v6l-3.4-2"/>',
   close: '<path d="M4 4l8 8M12 4l-8 8"/>',
@@ -616,6 +618,8 @@ const boxHeads = new Map();   // box → refs
 function wireSurfaces() {
   $('btnAddBox').addEventListener('click', addBox);
   $('btnAddFace').addEventListener('click', addFace);
+  $('btnAddTri').addEventListener('click', () => addPolygon(3));
+  $('btnAddPoly').addEventListener('click', () => addPolygon(6));
   $('btnDup').addEventListener('click', duplicateSurface);
 }
 
@@ -847,14 +851,15 @@ function isoFaces(P, s) {
     .map(([face, pts]) => [face, pts.map((p) => [p[0], p[1]])]);
 }
 
-// 사각형 겹침 검사용 표본점: 꼭짓점 4 + 변 가운데 4 + 중심
+// 겹침 검사용 표본점: 꼭짓점 + 변 가운데 + 중심
 function probePts(q) {
   const out = [...q];
   let cx = 0, cy = 0;
-  for (let i = 0; i < 4; i++) {
-    const a = q[i], b = q[(i + 1) % 4];
+  const n = q.length; // 삼각형·다각형 면도
+  for (let i = 0; i < n; i++) {
+    const a = q[i], b = q[(i + 1) % n];
     out.push([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]);
-    cx += a[0] / 4; cy += a[1] / 4;
+    cx += a[0] / n; cy += a[1] / n;
   }
   out.push([cx, cy]);
   return out;
@@ -917,6 +922,28 @@ function addFace() {
   const face = { id: uid('s'), name: autoName(box, 'flat'), box, face: 'flat', corners, enabled: true };
   commit((d) => { d.surfaces.push(face); });
   selectSurface(face.id);
+}
+
+// 삼각형·다각형 면: 빈자리에 정다각형으로 놓고, 꼭짓점을 끌어 실제 모양에 맞춘다
+function addPolygon(n) {
+  const st = store.get();
+  const [W, H] = outSize(st);
+  const box = nextBox(st.surfaces);
+  const half = H * 0.1;
+  const quadPx = (x, y, k = 1) => [[[x - half * k, y - half * k], [x + half * k, y - half * k], [x + half * k, y + half * k], [x - half * k, y + half * k]]];
+  const [cx, cy] = findSpot(st, quadPx, [half, half], half * 0.5);
+  const r = half * 1.1;
+  // 맨 위 꼭짓점부터 화면 시계 방향
+  const corners = Array.from({ length: n }, (_, i) => {
+    const a = -Math.PI / 2 + (i * 2 * Math.PI) / n;
+    return [round5((cx + Math.cos(a) * r) / W), round5((cy + Math.sin(a) * r) / H)];
+  });
+  const name = `${box}번 ${n === 3 ? '삼각형' : '다각형'}`;
+  const face = { id: uid('s'), name, box, face: 'flat', corners, enabled: true };
+  commit((d) => { d.surfaces.push(face); });
+  selectSurface(face.id);
+  toast(n === 3 ? '삼각형 추가 — 꼭짓점 3개를 끌어 맞추세요'
+    : `다각형 추가 — 변을 더블클릭하거나 + 키로 꼭짓점 추가, Delete 로 삭제`);
 }
 
 function duplicateSurface() {

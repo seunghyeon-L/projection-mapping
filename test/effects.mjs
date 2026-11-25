@@ -136,9 +136,12 @@ function stage() {
     { id: 'f6', box: 6, face: 'front', corners: [[0.05, 0.6], [0.2, 0.6], [0.2, 0.85], [0.05, 0.85]], enabled: true },
     { id: 't6', box: 6, face: 'top', corners: [[0.07, 0.55], [0.18, 0.55], [0.2, 0.6], [0.05, 0.6]], enabled: true },
     { id: 'p7', box: 7, face: 'flat', corners: [[0.82, 0.08], [0.95, 0.1], [0.94, 0.3], [0.81, 0.28]], enabled: true },
+    // 삼각형·오각형 면 (모양으로 잘라 내는 면)
+    { id: 'tri8', box: 8, face: 'flat', corners: [[0.6, 0.05], [0.72, 0.3], [0.5, 0.28]], enabled: true },
+    { id: 'pen9', box: 9, face: 'flat', corners: [0, 1, 2, 3, 4].map((i) => [0.3 + 0.08 * Math.cos(-Math.PI / 2 + (i * 2 * Math.PI) / 5), 0.15 + 0.12 * Math.sin(-Math.PI / 2 + (i * 2 * Math.PI) / 5)]), enabled: true },
   ];
   // 박스 순위: 가장 아래(중심 y 최대) 먼저, 같으면 왼쪽 먼저
-  const cen = (c) => [(c[0][0] + c[1][0] + c[2][0] + c[3][0]) / 4, (c[0][1] + c[1][1] + c[2][1] + c[3][1]) / 4];
+  const cen = (c) => [c.reduce((a, p) => a + p[0], 0) / c.length, c.reduce((a, p) => a + p[1], 0) / c.length];
   const boxes = new Map();
   for (const x of s) {
     const [cx, cy] = cen(x.corners);
@@ -176,10 +179,16 @@ function canvasSize(c) {
   return [Math.max(1, Math.round(w)), Math.max(1, Math.round(h))];
 }
 
+function frameOf(P) {
+  if (P.length === 4) return P;
+  const xs = P.map((p) => p[0]), ys = P.map((p) => p[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+}
 function surfaceF(S, idx, opts) {
   const s = S.surfaces[idx];
-  const [w, h] = opts.size || canvasSize(s.corners);
-  const c = s.corners;
+  const c = frameOf(s.corners); // 렌더러처럼: 효과는 사각 틀에 그리고, 다각형이면 모양(shape)도 받음
+  const [w, h] = opts.size || canvasSize(c);
   const { ctx, log, errors, stack } = makeCtx(w, h);
   const f = {
     ctx, w, h, t: opts.t, dur: opts.dur, params: opts.params, palette: opts.palette, rand: makeRand(7), media,
@@ -187,6 +196,7 @@ function surfaceF(S, idx, opts) {
     surface: s, i: idx, n: S.surfaces.length,
     box: s.box, boxIndex: S.rank.get(s.box), boxCount: S.boxCount,
     face: s.face, center: S.cen(c), corners: c,
+    shape: s.corners.length === 4 ? null : s.corners.map(([x, y]) => [((x - c[0][0]) / (c[1][0] - c[0][0])) * w, ((y - c[0][1]) / (c[3][1] - c[0][1])) * h]),
     uvToOut: (u, v) => {
       const tx = c[0][0] + (c[1][0] - c[0][0]) * u, ty = c[0][1] + (c[1][1] - c[0][1]) * u;
       const bx = c[3][0] + (c[2][0] - c[3][0]) * u, by = c[3][1] + (c[2][1] - c[3][1]) * u;

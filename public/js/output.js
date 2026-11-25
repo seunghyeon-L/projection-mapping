@@ -62,7 +62,7 @@ function syncBar() {
   const { surfaceId, corner } = editor.selection;
   const s = surfaceId && st.surfaces.find((x) => x.id === surfaceId);
   const sel = s
-    ? `${s.name || FACE_LABEL[s.face] || '면'}${corner >= 0 ? ` · ${CORNER_LABEL[corner]} 모서리` : ' · 면 전체'}`
+    ? `${s.name || FACE_LABEL[s.face] || '면'}${corner >= 0 ? (s.corners.length === 4 ? ` · ${CORNER_LABEL[corner]} 모서리` : ` · ${corner + 1}번 꼭짓점 (${s.corners.length}개 중)`) : ' · 면 전체'}`
     : '선택 없음 — 꼭짓점이나 면을 클릭';
   const test = TEST_LABEL[st.global.test] || st.global.test;
   const key = sel + '|' + test;

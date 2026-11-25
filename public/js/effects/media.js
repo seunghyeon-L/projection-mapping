@@ -1,7 +1,7 @@
 // 이미지·영상 — 면마다(또는 무더기 전체에 펼쳐서) 미디어를 붙인다.
 // params.file 이 기본, params.bySurface[면 id] 가 있으면 그 면만 덮어쓴다. 준비 안 됐으면 아무것도 안 그림.
 // 켄번스: 장면 길이 동안 아주 천천히 확대·이동 (길게 머물면 다시 천천히 돌아옴 — 튀지 않음).
-import { ASPECT, TAU, cornersOf, quadFrame, readParams, boundsPx } from './_shared.js';
+import { ASPECT, TAU, cornersOf, quadFrame, readParams, boundsPx, isPoly, frameOf } from './_shared.js';
 
 const PARAMS = [
   { key: 'file', label: '파일', type: 'media', default: '' },
@@ -59,8 +59,8 @@ function drawSpanGlobal(f, p, kb, z) {
   if (!by) return;
   list.forEach((s, i) => {
     const own = s && typeof by[s.id] === 'string' ? by[s.id] : '';
-    if (!own || !Array.isArray(s.corners) || s.corners.length < 4) return;
-    const P = s.corners.slice(0, 4).map(toPx);
+    if (!own || !isPoly(s.corners)) return;
+    const P = s.corners.map(toPx);           // 실제 모양으로 잘라 냄 (삼각형·다각형 포함)
     if (P.some(([x, y]) => !Number.isFinite(x) || !Number.isFinite(y))) return;
     ctx.save();
     ctx.beginPath();
@@ -71,7 +71,7 @@ function drawSpanGlobal(f, p, kb, z) {
     ctx.fillRect(0, 0, w, h);
     const m = f.media(own);
     const [mw, mh] = m ? sizeOf(m) : [0, 0];
-    const q = quadFrame(P);                          // px 단위: 중심 c, 축 au·av
+    const q = quadFrame(frameOf(P));                 // px 단위: 중심 c, 축 au·av (다각형은 감싸는 상자)
     const fw = Math.hypot(q.au[0], q.au[1]), fh = Math.hypot(q.av[0], q.av[1]);
     if (mw > 0 && mh > 0 && fw > 0.5 && fh > 0.5) {
       // (0..fw, 0..fh) 상자 → 면 평행사변형

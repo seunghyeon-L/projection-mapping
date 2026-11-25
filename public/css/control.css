@@ -261,8 +261,10 @@ input[type="color"]::-moz-color-swatch { border: 0; border-radius: 2px; }
 
 /* ───────── 왼쪽: 면 ───────── */
 
-.toolbar { display: flex; gap: 6px; flex: 0 0 auto; padding: 8px 10px; border-bottom: 1px solid var(--line); }
-.toolbar .btn { flex: 1 1 0; padding: 0 6px; min-width: 0; }
+/* 면 도구: 위 줄 [박스 추가][복제], 아래 줄 [사각형][삼각형][다각형] */
+.toolbar { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; flex: 0 0 auto; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+.toolbar .btn { grid-column: span 2; padding: 0 6px; min-width: 0; }
+.toolbar #btnAddBox, .toolbar #btnDup { grid-column: span 3; }
 
 /* 면 줄 열: 번호 | 이름 | 방향 | 박스 | 켜기 | 삭제 */
 .col-head, .srow {

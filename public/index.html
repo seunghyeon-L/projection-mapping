@@ -52,8 +52,10 @@
       </div>
       <div class="toolbar">
         <button id="btnAddBox" type="button" class="btn" data-icon="cube" title="윗면·왼쪽·오른쪽 3면짜리 상자를 가운데 근처에 추가">박스 추가</button>
-        <button id="btnAddFace" type="button" class="btn" data-icon="quad" title="사각형 면 하나를 가운데에 추가">면 추가</button>
         <button id="btnDup" type="button" class="btn" data-icon="copy" title="선택한 면 복제" disabled>복제</button>
+        <button id="btnAddFace" type="button" class="btn" data-icon="quad" title="사각형 면 하나를 가운데에 추가 (원근 맞춤)">사각형</button>
+        <button id="btnAddTri" type="button" class="btn" data-icon="tri" title="삼각형 면 하나를 가운데에 추가">삼각형</button>
+        <button id="btnAddPoly" type="button" class="btn" data-icon="poly" title="육각형 면을 추가 — 변을 더블클릭하거나 + 키로 꼭짓점 추가, Delete 로 삭제">다각형</button>
       </div>
       <div class="col-head" aria-hidden="true"><span>#</span><span>이름</span><span>면 종류</span><span>박스</span><span></span><span></span></div>
       <div id="surfList" class="surf-list"></div>
@@ -89,7 +91,8 @@
         <span class="keys">
           <span><kbd>드래그</kbd> 모서리·면 이동</span>
           <span><kbd>Shift</kbd>+드래그 미세</span>
-          <span><kbd>Alt</kbd> 스냅 끔</span>
+          <span><kbd>Alt</kbd>+드래그 · <kbd>S</kbd> 자석</span>
+          <span>변 더블클릭 · <kbd>+</kbd> 꼭짓점 추가 · <kbd>Delete</kbd> 삭제</span>
           <span><kbd>⌘/Ctrl</kbd> 겹친 모서리 함께</span>
           <span title="미리보기를 한 번 누른 뒤에만 (그 밖엔 ←/→ 가 장면 이동)"><kbd>방향키</kbd> 1px · <kbd>Shift</kbd> 10px</span>
           <span><kbd>Tab</kbd> 모서리</span>

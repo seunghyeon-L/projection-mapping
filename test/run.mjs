@@ -250,7 +250,8 @@ await test('normalizeState: 깨진 면 버리기, 값 맞추기, id 중복', () 
     output: { w: 0, h: 'abc' },
     surfaces: [
       { id: 'a', corners: ok, face: 'top', box: 2 },
-      { id: 'b', corners: [[0, 0], [1, 0], [1, 1]] },
+      { id: 'b', corners: [[0, 0], [1, 0]] },                                   // 꼭짓점 2개 — 버림
+      { id: 'b2', corners: Array.from({ length: 17 }, (_, i) => [i / 17, (i % 2) / 2]) }, // 17개 — 버림
       { id: 'c', corners: [[0, 0], [1, 'x'], [1, 1], [0, 1]] },
       { id: 'd', corners: [[0, 0], [null, 0], [1, 1], [0, 1]] },
       null, 'zzz',
@@ -285,6 +286,46 @@ await test('normalizeState: 깨진 면 버리기, 값 맞추기, id 중복', () 
   const again = normalizeState(structuredClone(s));
   assert.deepEqual(again, s, '두 번 정규화해도 같음');
 });
+
+await test('삼각형·다각형 면: 상태에 남고, 틀·모양·유효성', async () => {
+  const H = await import('../public/js/homography.js');
+  const tri = [[0.2, 0.1], [0.4, 0.5], [0.0, 0.5]];
+  const hex = Array.from({ length: 6 }, (_, i) => [0.6 + 0.1 * Math.cos(-Math.PI / 2 + i * Math.PI / 3), 0.5 + 0.1 * Math.sin(-Math.PI / 2 + i * Math.PI / 3)]);
+  const s = normalizeState({ surfaces: [{ id: 't', corners: tri }, { id: 'h', corners: hex }] });
+  assert.equal(s.surfaces.length, 2);
+  assert.equal(s.surfaces[0].corners.length, 3);
+  assert.equal(s.surfaces[1].corners.length, 6);
+  // 틀: 사각형은 그대로, 나머지는 감싸는 상자
+  assert.deepEqual(H.surfaceFrame(ok4()), ok4());
+  assert.deepEqual(H.surfaceFrame(tri), [[0, 0.1], [0.4, 0.1], [0.4, 0.5], [0, 0.5]]);
+  // 유효성 (px)
+  const px = (P) => P.map(([x, y]) => [x * 1000, y * 1000]);
+  assert.ok(H.surfaceValid(px(tri)));
+  assert.ok(H.surfaceValid(px(hex)));
+  assert.ok(!H.surfaceValid(px([[0, 0], [1, 1], [1, 0], [0, 1], [0.5, 1.2]])), '꼬인 다각형');
+  assert.ok(!H.surfaceValid(px([[0, 0], [0.5, 0.5], [1, 1]])), '납작한 삼각형');
+  assert.ok(H.selfIntersects([[0, 0], [1, 1], [1, 0], [0, 1]]));
+  assert.ok(!H.selfIntersects(px(hex)));
+  // 배치: 다각형 면은 모양(0..1)과 틀을 갖고, 범위·중심은 실제 꼭짓점으로
+  const { computeLayout, surfacesPath } = await import('../public/js/renderer.js');
+  const L = computeLayout(s, 1000, 1000);
+  const lt = L.list[0];
+  assert.ok(lt.valid);
+  assert.equal(lt.poly.length, 3);
+  assert.deepEqual(lt.corners, [[0, 0.1], [0.4, 0.1], [0.4, 0.5], [0, 0.5]]);
+  assert.deepEqual(lt.shape.map(([u, v]) => [+u.toFixed(6), +v.toFixed(6)]), [[0.5, 0], [1, 1], [0, 1]]);
+  assert.ok(Math.abs(lt.center[0] - 0.2) < 1e-9 && Math.abs(lt.center[1] - 1.1 / 3) < 1e-9);
+  assert.equal(L.list[1].shape.length, 6);
+  // 사각형 면은 모양 없음(원근 그대로)
+  const Lq = computeLayout(normalizeState({ surfaces: [{ id: 'q', corners: ok4() }] }), 1000, 1000);
+  assert.equal(Lq.list[0].shape, null);
+  // 전체 효과 자르기 경로: 꼭짓점 수만큼
+  const calls = [];
+  const ctx = new Proxy({}, { get: (_, k) => (...a) => calls.push(k) });
+  surfacesPath(ctx, 1000, 1000, L);
+  assert.equal(calls.filter((k) => k === 'lineTo').length, 2 + 5);
+});
+function ok4() { return [[0, 0], [1, 0], [1, 1], [0, 1]]; }
 
 // ── 효과 테스트 (EFFECTS 담당이 test/effects.mjs 를 추가) ──
 const effPath = path.join(here, 'effects.mjs');

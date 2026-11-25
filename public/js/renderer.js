@@ -3,7 +3,7 @@
 // 어떤 효과가 오류를 내도 루프는 절대 멈추지 않는다.
 
 import { currentScene, sceneDuration } from './playback.js';
-import { matrix3dFor, solveHomography, applyH, quadArea, isConvexQuad } from './homography.js';
+import { matrix3dFor, solveHomography, applyH, quadArea, surfaceFrame, surfaceValid } from './homography.js';
 import { mediaCache } from './media.js';
 import { FACE_LABELS } from './state.js';
 
@@ -77,6 +77,16 @@ function resetCtx(ctx) {
   ctx.imageSmoothingEnabled = true;
 }
 
+// 캔버스 px 다각형 테두리. 캔버스가 이 모양으로 잘리므로 선의 안쪽 절반만 보인다 → 굵기 두 배로 그림.
+function strokeShape(ctx, pts, bw) {
+  ctx.lineWidth = bw * 2;
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+  ctx.closePath();
+  ctx.stroke();
+}
+
 function makeCanvas(cls) {
   const c = document.createElement('canvas');
   if (cls) c.className = cls;
@@ -92,18 +102,26 @@ export function computeLayout(st, cw, ch) {
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   st.surfaces.forEach((s, idx) => {
     if (!s.enabled) return;
-    const corners = s.corners;
+    // poly = 실제 면 모양(꼭짓점 3~16개), corners = 효과를 그리는 사각 틀 (사각형이면 poly 그대로)
+    const poly = s.corners;
+    const corners = surfaceFrame(poly);
     const px = corners.map(([x, y]) => [x * cw, y * ch]);
-    const valid = cw > 0 && ch > 0 && isConvexQuad(px) && Math.abs(quadArea(px)) > 4;
+    const polyPx = poly.map(([x, y]) => [x * cw, y * ch]);
+    const valid = cw > 0 && ch > 0 && surfaceValid(polyPx) && Math.abs(quadArea(px)) > 4;
     const H = solveHomography(UNIT_SQ, corners);
-    const center = [(corners[0][0] + corners[1][0] + corners[2][0] + corners[3][0]) / 4,
-      (corners[0][1] + corners[1][1] + corners[2][1] + corners[3][1]) / 4];
-    for (const [x, y] of corners) {
+    const center = [poly.reduce((a, p) => a + p[0], 0) / poly.length, poly.reduce((a, p) => a + p[1], 0) / poly.length];
+    // 틀 안에서의 모양 (0..1) — 사각형이 아니면 이 모양으로 캔버스를 잘라 낸다
+    let shape = null;
+    if (poly.length !== 4) {
+      const fw = corners[1][0] - corners[0][0], fh = corners[3][1] - corners[0][1];
+      shape = poly.map(([x, y]) => [fw > 1e-9 ? (x - corners[0][0]) / fw : 0.5, fh > 1e-9 ? (y - corners[0][1]) / fh : 0.5]);
+    }
+    for (const [x, y] of poly) {
       if (x < minX) minX = x; if (x > maxX) maxX = x;
       if (y < minY) minY = y; if (y > maxY) maxY = y;
     }
     list.push({
-      s, idx, i: list.length, id: s.id, corners, px, valid, center,
+      s, idx, i: list.length, id: s.id, corners, px, poly, shape, valid, center,
       box: s.box, face: s.face, boxIndex: 0,
       uvToOut: H ? (u, v) => applyH(H, [u, v]) : () => [center[0], center[1]],
       entry: null,
@@ -243,6 +261,8 @@ export function surfaceInfo(ctx, w, h, d, ls, L, media) {
     box: ls.box, boxIndex: ls.boxIndex, boxCount: L.boxCount,
     face: ls.face, center: ls.center, corners: ls.corners, uvToOut: ls.uvToOut,
     strip: ls.strip,
+    // 삼각형·다각형 면이면 캔버스 px 로 된 모양 (테두리를 따라 그리는 효과용), 사각형이면 null
+    shape: ls.shape ? ls.shape.map(([u, v]) => [u * w, v * h]) : null,
   };
 }
 
@@ -260,12 +280,12 @@ export function surfacesPath(ctx, w, h, L) {
   ctx.beginPath();
   let any = false;
   for (const ls of L.list) {
-    const pts = ls.corners.map(([x, y]) => [x * w, y * h]);
+    const pts = ls.poly.map(([x, y]) => [x * w, y * h]);
     const a = quadArea(pts);
     if (Math.abs(a) < 1) continue;
     if (a < 0) pts.reverse();
     ctx.moveTo(pts[0][0], pts[0][1]);
-    for (let i = 1; i < 4; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
     ctx.closePath();
     any = true;
   }
@@ -442,7 +462,7 @@ export class Renderer {
           position: 'absolute', left: '0', top: '0', transformOrigin: '0 0', display: 'none', willChange: 'transform',
         });
         canvas.dataset.id = ls.id;
-        e = { canvas, ctx: canvas.getContext('2d'), w: 0, h: 0, tf: '', shown: false, scratch: null, testKey: '' };
+        e = { canvas, ctx: canvas.getContext('2d'), w: 0, h: 0, tf: '', clip: '', shown: false, scratch: null, testKey: '' };
         this.entries.set(ls.id, e);
       }
       ls.entry = e;
@@ -460,6 +480,9 @@ export class Renderer {
       }
       const tf = ls.valid ? matrix3dFor(e.w, e.h, ls.px) : '';
       if (tf !== e.tf) { e.tf = tf; if (tf) e.canvas.style.transform = tf; }
+      // 삼각형·다각형: 틀(사각 캔버스)을 면 모양으로 잘라 냄
+      const clip = ls.shape ? `polygon(${ls.shape.map(([u, v]) => `${(u * 100).toFixed(3)}% ${(v * 100).toFixed(3)}%`).join(', ')})` : '';
+      if (clip !== e.clip) { e.clip = clip; e.canvas.style.clipPath = clip || 'none'; }
       const show = !!tf;
       if (show !== e.shown) { e.shown = show; e.canvas.style.display = show ? 'block' : 'none'; }
     }
@@ -731,18 +754,20 @@ export class Renderer {
         if (!e.shown) continue;
         // 내용이 그대로면 다시 그리지 않음
         const grid = test === 'map' ? this._mapCells(ls) : null;
+        const shp = ls.shape ? ls.shape.map(([u, v]) => [u * e.w, v * e.h]) : null;
+        const sk = shp ? shp.map(([x, y]) => `${Math.round(x)},${Math.round(y)}`).join(';') : '';
         const key = test === 'white' ? `white|${e.w}x${e.h}`
-          : test === 'map' ? `map|${e.w}x${e.h}|${grid[0]}x${grid[1]}`
-          : `faces|${e.w}x${e.h}|${ls.idx}|${ls.box}|${ls.face}|${ls.s.name}`;
+          : test === 'map' ? `map|${e.w}x${e.h}|${grid[0]}x${grid[1]}|${sk}`
+          : `faces|${e.w}x${e.h}|${ls.idx}|${ls.box}|${ls.face}|${ls.s.name}|${sk}`;
         if (e.testKey === key) continue;
         e.testKey = key;
         try {
           if (test === 'white') {
             resetCtx(e.ctx); e.ctx.fillStyle = '#fff'; e.ctx.fillRect(0, 0, e.w, e.h);
           } else if (test === 'map') {
-            this._drawMapGrid(e.ctx, e.w, e.h, grid);
+            this._drawMapGrid(e.ctx, e.w, e.h, grid, shp);
           } else {
-            this._drawFaceCard(e.ctx, e.w, e.h, ls);
+            this._drawFaceCard(e.ctx, e.w, e.h, ls, shp);
           }
         } catch (err) { this._logOnce('test', err); }
       }
@@ -806,7 +831,7 @@ export class Renderer {
   }
 
   // 매핑 모드 면 그림: 검은 바탕에 깨끗한 흰 격자선 + 테두리만 (색·번호 없음)
-  _drawMapGrid(ctx, w, h, [nx, ny]) {
+  _drawMapGrid(ctx, w, h, [nx, ny], shape = null) {
     resetCtx(ctx);
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, w, h);
@@ -819,12 +844,12 @@ export class Renderer {
     ctx.stroke();
     const bw = Math.max(2, m / 14);          // 테두리는 너무 두꺼우면 박스 밖으로 번지니 적당히
     ctx.strokeStyle = '#fff';
-    ctx.lineWidth = bw;
-    ctx.strokeRect(bw / 2, bw / 2, w - bw, h - bw);
+    if (shape) strokeShape(ctx, shape, bw); // 삼각형·다각형: 모양 테두리 (바깥 절반은 잘려 나가므로 두 배로)
+    else { ctx.lineWidth = bw; ctx.strokeRect(bw / 2, bw / 2, w - bw, h - bw); }
   }
 
   // 면 번호 카드: 어두운 8×8 격자, 흰 테두리, 큰 번호, 이름·면 종류, "위" 화살표
-  _drawFaceCard(ctx, w, h, ls) {
+  _drawFaceCard(ctx, w, h, ls, shape = null) {
     resetCtx(ctx);
     const hue = (ls.box * 67) % 360;
     ctx.fillStyle = '#000';
@@ -844,8 +869,8 @@ export class Renderer {
     // 테두리
     const bw = Math.max(2, Math.round(m / 120));
     ctx.strokeStyle = '#fff';
-    ctx.lineWidth = bw;
-    ctx.strokeRect(bw / 2, bw / 2, w - bw, h - bw);
+    if (shape) strokeShape(ctx, shape, bw);
+    else { ctx.lineWidth = bw; ctx.strokeRect(bw / 2, bw / 2, w - bw, h - bw); }
     // 위쪽 화살표
     const aw = m * 0.12, ay = h * 0.07;
     ctx.fillStyle = '#fff';

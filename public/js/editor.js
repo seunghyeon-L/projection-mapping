@@ -1,18 +1,22 @@
 // editor.js — 면 모서리 드래그 편집 오버레이 (출력 화면 편집 모드 + 조작 화면 미리보기에서 공용).
 // 컨테이너 위에 SVG 하나를 덮는다. 히트 판정은 JS 로 직접(요소들은 pointer-events:none) → 그림을 가리지 않음.
 //  · 모서리 핸들 드래그 = 그 모서리 이동, 면 안쪽 드래그 = 면 전체 이동
-//  · Shift = 미세(×0.25), 다른 면 모서리 8px 이내로 자석 붙기(Alt = 끄기), ⌘/Ctrl = 겹친 모서리 함께 이동
+//  · Shift = 미세(×0.25), ⌘/Ctrl = 겹친 모서리 함께 이동
+//  · 자석(다른 면 모서리에 딱 붙기)은 저절로 되지 않는다 — Alt(Option)를 누른 채 끌 때만, 또는 S 키로
+//  · 면은 삼각형·사각형·다각형(꼭짓점 3~16개): 변을 더블클릭하거나 + 키로 꼭짓점 추가, Delete 로 삭제
 //  · 키보드: 방향키 1px(Shift ×10), Tab/Shift+Tab 모서리 순환, [ ] 면 순환, Esc 선택 해제
 // 선택은 BroadcastChannel('mapping-sel') 로 다른 창과 공유.
 
-import { pointInQuad, isConvexQuad, quadArea } from './homography.js';
+import { pointInQuad, surfaceValid, MIN_POINTS, MAX_POINTS } from './homography.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const ACCENT = '#ffb020';
 const BAD = '#ff4d4d';
 const HIT_SEL = 14;   // 선택된 면 모서리 잡는 반경(px)
 const HIT_OTHER = 10; // 다른 면 모서리
-const SNAP = 8;       // 자석 반경(px)
+const SNAP = 10;      // Alt 를 누르고 끌 때 자석 반경(화면 px)
+const SNAP_KEY = 40;  // S 키로 붙일 때 찾는 반경(출력 px)
+const EDGE_HIT = 9;   // 변 더블클릭으로 꼭짓점 넣을 때 변까지 거리(화면 px)
 const MOVE_THRESHOLD = 2; // 이만큼 움직여야 드래그로 봄(px)
 const COINCIDE = 1.5; // 겹친 모서리로 보는 거리(px)
 const FONT = '-apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", system-ui, sans-serif';
@@ -58,6 +62,7 @@ export class Editor {
     svg.addEventListener('pointercancel', (e) => this._up(e, true));
     svg.addEventListener('lostpointercapture', (e) => { if (this.drag && e.pointerId === this.drag.pointerId) this._up(e, true); });
     svg.addEventListener('contextmenu', (e) => e.preventDefault());
+    svg.addEventListener('dblclick', (e) => this._dbl(e));
     svg.addEventListener('pointerleave', () => { if (!this.drag && this.hover) { this.hover = null; this._queue(); } });
 
     // 키보드 — 캡처 단계에서 먼저 받아, 처리한 키는 다른 단축키로 새지 않게
@@ -115,7 +120,7 @@ export class Editor {
 
   // ───────────────────────── 선택 ─────────────────────────
   _setSel(surfaceId, corner, source, broadcast) {
-    if (corner < -1 || corner > 3) corner = -1;
+    if (!Number.isInteger(corner) || corner < -1 || corner >= MAX_POINTS) corner = -1;
     if (this.sel.surfaceId === surfaceId && this.sel.corner === corner) return;
     this.sel = { surfaceId, corner };
     if (broadcast) this._post();
@@ -265,7 +270,7 @@ export class Editor {
     if (d.corner >= 0) {
       const base = d.start[d.corner];
       let p = [base[0] + d.acc[0], base[1] + d.acc[1]];
-      if (!d.alt) {
+      if (d.alt) { // 자석: Alt(Option)를 누르고 있을 때만
         let best = null, bd = SNAP;
         for (const q of others) { const dd = this._dpx(p, q, R); if (dd <= bd) { bd = dd; best = q; } }
         if (best) { p = [best[0], best[1]]; this.snapPt = p; }
@@ -273,7 +278,7 @@ export class Editor {
       corners = d.start.map((c, i) => (i === d.corner ? p : [c[0], c[1]]));
     } else {
       let dx = d.acc[0], dy = d.acc[1];
-      if (!d.alt) {
+      if (d.alt) {
         let best = null, bd = SNAP;
         for (const c of d.start) {
           const m = [c[0] + dx, c[1] + dy];
@@ -335,9 +340,17 @@ export class Editor {
       this._setSel(null, -1, 'key', true);
       handled = true;
     } else if (s && e.key === 'Tab') {
-      const c = sel.corner;
-      const nc = e.shiftKey ? (c <= 0 ? 3 : c - 1) : (c >= 3 ? 0 : c + 1);
+      const c = sel.corner, n = s.corners.length;
+      const nc = e.shiftKey ? (c <= 0 ? n - 1 : c - 1) : (c >= n - 1 ? 0 : c + 1);
       this._setSel(s.id, nc, 'key', true);
+      handled = true;
+    } else if (s && e.code === 'KeyS' && !e.shiftKey) {
+      handled = this._snapKey(s, sel.corner, st);
+    } else if (s && (e.key === '+' || e.key === '=' || e.code === 'Equal' || e.code === 'NumpadAdd')) {
+      this._insertPoint(s, sel.corner);
+      handled = true;
+    } else if (s && sel.corner >= 0 && (e.key === 'Delete' || e.key === 'Backspace')) {
+      this._removePoint(s, sel.corner);
       handled = true;
     } else if (s && e.key.startsWith('Arrow')) {
       const k = e.shiftKey ? 10 : 1;
@@ -355,6 +368,94 @@ export class Editor {
     if (handled) {
       e.preventDefault();
       e.stopImmediatePropagation();
+    }
+  }
+
+  // ───────────────────────── 꼭짓점 붙이기·넣기·빼기 ─────────────────────────
+  // S 키: 고른 꼭짓점을 가장 가까운 다른 면 꼭짓점에 붙임 (면 전체를 골랐으면 면을 옮겨 가장 가까운 한 쌍을 붙임)
+  _snapKey(s, corner, st) {
+    const ow = st.output.w || 1920, oh = st.output.h || 1080;
+    const dOut = (a, b) => Math.hypot((a[0] - b[0]) * ow, (a[1] - b[1]) * oh);
+    const others = [];
+    for (const o of st.surfaces) if (o.enabled && o.id !== s.id) for (const c of o.corners) others.push(c);
+    let best = null, bd = SNAP_KEY;
+    const mine = corner >= 0 ? [[corner, s.corners[corner]]] : s.corners.map((c, i) => [i, c]);
+    for (const [, c] of mine) for (const q of others) {
+      const d = dOut(c, q);
+      if (d > 1e-6 && d <= bd) { bd = d; best = [q[0] - c[0], q[1] - c[1], q]; }
+    }
+    if (!best) return true; // 가까운 꼭짓점 없음 — 키는 먹되 아무것도 안 함
+    this.store.update((draft) => {
+      const t = draft.surfaces.find((x) => x.id === s.id);
+      if (!t) return;
+      t.corners = t.corners.map(([x, y], i) => (corner < 0 ? [x + best[0], y + best[1]] : i === corner ? [best[2][0], best[2][1]] : [x, y]));
+    });
+    this.snapFlash = { pt: best[2], until: performance.now() + 600 };
+    this._queue();
+    setTimeout(() => this._queue(), 650);
+    return true;
+  }
+
+  // 꼭짓점 넣기: after 번 꼭짓점과 다음 꼭짓점 사이(가운데 또는 at 위치). after < 0 이면 가장 긴 변에.
+  _insertPoint(s, after, at = null) {
+    const n = s.corners.length;
+    if (n >= MAX_POINTS) return;
+    let k = after;
+    if (k < 0) {
+      let best = 0, bl = -1;
+      for (let i = 0; i < n; i++) {
+        const a = s.corners[i], b = s.corners[(i + 1) % n];
+        const l = Math.hypot(a[0] - b[0], a[1] - b[1]);
+        if (l > bl) { bl = l; best = i; }
+      }
+      k = best;
+    }
+    const a = s.corners[k], b = s.corners[(k + 1) % n];
+    const p = at || [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    this.store.update((draft) => {
+      const t = draft.surfaces.find((x) => x.id === s.id);
+      if (t) t.corners.splice(k + 1, 0, [p[0], p[1]]);
+    });
+    this._setSel(s.id, k + 1, 'key', true);
+  }
+
+  _removePoint(s, corner) {
+    if (s.corners.length <= MIN_POINTS) return; // 삼각형보다 줄일 수 없음
+    this.store.update((draft) => {
+      const t = draft.surfaces.find((x) => x.id === s.id);
+      if (t && t.corners.length > MIN_POINTS) t.corners.splice(corner, 1);
+    });
+    this._setSel(s.id, Math.min(corner, s.corners.length - 2), 'key', true);
+  }
+
+  // 변 더블클릭 → 그 자리에 꼭짓점 넣기 (선택한 면 먼저, 아니면 가장 가까운 면)
+  _dbl(e) {
+    if (!this.enabled) return;
+    const R = this._rect();
+    const p = [(e.clientX - R.left) / R.w, (e.clientY - R.top) / R.h];
+    const st = this.store.get();
+    const list = this._enabledSurfaces(st);
+    const order = [...list].sort((a, b) => (b.id === this.sel.surfaceId) - (a.id === this.sel.surfaceId));
+    for (const s of order) {
+      const n = s.corners.length;
+      let best = -1, bd = EDGE_HIT, bt = 0;
+      for (let i = 0; i < n; i++) {
+        const a = s.corners[i], b = s.corners[(i + 1) % n];
+        const ax = a[0] * R.w, ay = a[1] * R.h, bx = b[0] * R.w, by = b[1] * R.h, px = p[0] * R.w, py = p[1] * R.h;
+        const L2 = (bx - ax) ** 2 + (by - ay) ** 2;
+        if (L2 < 1) continue;
+        const t = Math.max(0, Math.min(1, ((px - ax) * (bx - ax) + (py - ay) * (by - ay)) / L2));
+        if (t < 0.08 || t > 0.92) continue; // 꼭짓점 바로 옆은 제외
+        const d = Math.hypot(px - (ax + (bx - ax) * t), py - (ay + (by - ay) * t));
+        if (d <= bd) { bd = d; best = i; bt = t; }
+      }
+      if (best >= 0) {
+        const a = s.corners[best], b = s.corners[(best + 1) % n];
+        this._insertPoint(s, best, [a[0] + (b[0] - a[0]) * bt, a[1] + (b[1] - a[1]) * bt]);
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
     }
   }
 
@@ -388,14 +489,14 @@ export class Editor {
 
     for (const s of list) {
       const pts = s.corners.map(P);
-      const valid = isConvexQuad(pts) && Math.abs(quadArea(pts)) > 4;
+      const valid = surfaceValid(pts);
       const isSel = s.id === selId;
       const hov = this.hover && this.hover.startsWith(s.id + ':');
       const poly = pts.map((p) => f1(p[0]) + ',' + f1(p[1])).join(' ');
       const stroke = isSel ? ACCENT : !valid ? BAD : hov ? 'rgba(255,255,255,0.85)' : 'rgba(255,255,255,0.5)';
       const dash = !s.enabled ? ` stroke-dasharray="${f1(6 * u)} ${f1(4 * u)}"` : !valid ? ` stroke-dasharray="${f1(3 * u)} ${f1(3 * u)}"` : '';
       const part = `<polygon points="${poly}" fill="${isSel ? 'rgba(255,176,32,0.08)' : 'none'}" stroke="${stroke}" stroke-width="${f1((isSel ? 2 : 1.25) * u)}" stroke-linejoin="round"${dash}/>`;
-      const cx = pts.reduce((a, p) => a + p[0], 0) / 4, cy = pts.reduce((a, p) => a + p[1], 0) / 4;
+      const cx = pts.reduce((a, p) => a + p[0], 0) / pts.length, cy = pts.reduce((a, p) => a + p[1], 0) / pts.length;
       const label = `<text x="${f1(cx)}" y="${f1(cy)}" font-size="${f1(fs)}" font-family='${FONT}' font-weight="600" text-anchor="middle" dominant-baseline="central" fill="${isSel ? ACCENT : '#fff'}" fill-opacity="${isSel ? 1 : 0.85}" stroke="#000" stroke-opacity="0.75" stroke-width="${f1(3 * u)}" paint-order="stroke" stroke-linejoin="round">${esc(s.name)}${valid ? '' : ' ⚠'}</text>`;
       // 프로젝터 화면에서는 면 이름 글자를 빼서 격자만 깨끗하게 보이게 (선택한 면은 위쪽 안내 막대에 이름이 나옴)
       const showLabel = this.role !== 'output';
@@ -412,8 +513,9 @@ export class Editor {
     }
     // 자석 표시
     let snap = '';
-    if (this.drag && this.snapPt) {
-      const [sx, sy] = P(this.snapPt);
+    const flash = this.snapFlash && performance.now() < this.snapFlash.until ? this.snapFlash.pt : null;
+    if ((this.drag && this.snapPt) || flash) {
+      const [sx, sy] = P(this.drag && this.snapPt ? this.snapPt : flash);
       snap = `<circle cx="${f1(sx)}" cy="${f1(sy)}" r="${f1(12 * u)}" fill="none" stroke="#4dd0ff" stroke-width="${f1(2 * u)}"/>`;
     }
     // 투명 사각형 하나만 포인터를 받고, 그림 요소들은 포인터를 통과시킨다
@@ -424,21 +526,23 @@ export class Editor {
   // 선택된 면: 큰 핸들 4개, 선택 모서리 강조, 위쪽(내용 방향) 표시
   _selDecor(s, pts, u) {
     let out = '';
-    // 위쪽 변 가운데에서 바깥으로 작은 삼각형 = 내용의 "위"
-    const [a, b, c, d] = pts;
-    const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
-    const cx = (a[0] + b[0] + c[0] + d[0]) / 4, cy = (a[1] + b[1] + c[1] + d[1]) / 4;
-    let nx = mx - cx, ny = my - cy;
-    const nl = Math.hypot(nx, ny) || 1;
-    nx /= nl; ny /= nl;
-    const tx = -ny, ty = nx;
-    const L = 10 * u, Wd = 6 * u, off = 4 * u;
-    const tip = [mx + nx * (off + L), my + ny * (off + L)];
-    const b1 = [mx + nx * off + tx * Wd, my + ny * off + ty * Wd];
-    const b2 = [mx + nx * off - tx * Wd, my + ny * off - ty * Wd];
-    out += `<polygon points="${f1(tip[0])},${f1(tip[1])} ${f1(b1[0])},${f1(b1[1])} ${f1(b2[0])},${f1(b2[1])}" fill="${ACCENT}" fill-opacity="0.9"/>`;
+    const cx = pts.reduce((a, p) => a + p[0], 0) / pts.length, cy = pts.reduce((a, p) => a + p[1], 0) / pts.length;
+    if (pts.length === 4) {
+      // 위쪽 변 가운데에서 바깥으로 작은 삼각형 = 내용의 "위" (사각형만 — 다른 모양은 그림이 늘 똑바로 섬)
+      const [a, b] = pts;
+      const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+      let nx = mx - cx, ny = my - cy;
+      const nl = Math.hypot(nx, ny) || 1;
+      nx /= nl; ny /= nl;
+      const tx = -ny, ty = nx;
+      const L = 10 * u, Wd = 6 * u, off = 4 * u;
+      const tip = [mx + nx * (off + L), my + ny * (off + L)];
+      const b1 = [mx + nx * off + tx * Wd, my + ny * off + ty * Wd];
+      const b2 = [mx + nx * off - tx * Wd, my + ny * off - ty * Wd];
+      out += `<polygon points="${f1(tip[0])},${f1(tip[1])} ${f1(b1[0])},${f1(b1[1])} ${f1(b2[0])},${f1(b2[1])}" fill="${ACCENT}" fill-opacity="0.9"/>`;
+    }
     // 모서리 핸들
-    const names = ['1', '2', '3', '4'];
+    const names = pts.map((_, i) => String(i + 1));
     pts.forEach((p, i) => {
       const on = this.sel.corner === i;
       const r = (on ? 8 : 7) * u;

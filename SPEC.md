@@ -248,6 +248,13 @@ Added later (motion art, menu order before `media`):
 17. `warp` 워프 별 (global) — hyperspace star streaks from a centre point across the whole stack.
 18. `eq` 이퀄라이저 (global) — beat-driven spectrum bars with falling peaks across the stack.
 
+Triangle / polygon faces: `surface.corners` may hold 3–16 points. 4 points = perspective quad (homography, must be convex).
+Other counts: the renderer draws effects on the axis-aligned bounding box of the points (`surfaceFrame`) and clips the
+surface canvas with CSS `clip-path: polygon(...)` (`ls.shape`, 0..1 in the frame). Surface effects receive `f.corners` = frame
+and `f.shape` = polygon in canvas px (null for quads); global effects get the real polygon in `f.surfaces[i].corners`.
+Editor: no automatic magnet — snap only while Alt is held during a drag, or with `S` (selected corner → nearest other corner);
+edge double-click / `+` inserts a point, Delete removes one (min 3).
+
 Face-to-face interaction (global; helpers in `effects/_faces.js`: facesPx, polyPath, hopOrder = fixed 64-step cycle of who passes to whom, from face positions only):
 19. `relay` 신호 주고받기 — sender charges up, a light comet flies to the receiver, receiver flashes, ring spreads to neighbours, afterglow.
 20. `handoff` 빛 넘겨주기 — one light block wipes out of a face toward the next face and wipes into it from the facing side.

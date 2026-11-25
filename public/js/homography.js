@@ -131,3 +131,42 @@ export function isConvexQuad(quad) {
   }
   return sign !== 0;
 }
+
+// ───────── 삼각형·다각형 면 ─────────
+// 면 꼭짓점은 3~16개. 사각형은 원근(호모그래피)을 그대로 쓰고, 그 밖의 모양은 꼭짓점을 감싸는
+// 축 정렬 상자를 "틀"로 삼아 효과를 그린 뒤 다각형 모양으로 잘라 낸다(그림이 늘 똑바로 서 있게).
+export const MIN_POINTS = 3;
+export const MAX_POINTS = 16;
+
+export function surfaceFrame(pts) {
+  if (pts.length === 4) return pts;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of pts) {
+    if (x < x0) x0 = x; if (x > x1) x1 = x;
+    if (y < y0) y0 = y; if (y > y1) y1 = y;
+  }
+  return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+}
+
+// 변끼리 엇갈려 꼬였는지 (이웃한 변은 건너뜀)
+export function selfIntersects(pts) {
+  const n = pts.length;
+  const cross = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+  for (let i = 0; i < n; i++) {
+    const a = pts[i], b = pts[(i + 1) % n];
+    for (let j = i + 1; j < n; j++) {
+      if (j === i || (j + 1) % n === i || (i + 1) % n === j) continue;
+      const c = pts[j], d = pts[(j + 1) % n];
+      const d1 = cross(c, d, a), d2 = cross(c, d, b), d3 = cross(a, b, c), d4 = cross(a, b, d);
+      if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return true;
+    }
+  }
+  return false;
+}
+
+// 그릴 수 있는 면인지 (px 좌표). 사각형은 볼록해야 하고(원근 변환), 그 밖은 꼬이지 않고 넓이가 있으면 됨.
+export function surfaceValid(px) {
+  if (!Array.isArray(px) || px.length < MIN_POINTS) return false;
+  if (px.length === 4) return isConvexQuad(px) && Math.abs(quadArea(px)) > 4;
+  return Math.abs(quadArea(px)) > 4 && !selfIntersects(px);
+}

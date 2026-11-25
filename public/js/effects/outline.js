@@ -26,11 +26,11 @@ const START_SCORE = {
   front: (x, y) => -x - y,       // 왼쪽 위
   flat: (x, y) => -x - y,
 };
-function startCorner(face, C) {
+function startCorner(face, C, k = ASPECT) {
   const fn = START_SCORE[face] || START_SCORE.flat;
   let best = 0, bv = -Infinity;
-  for (let i = 0; i < 4; i++) {
-    const v = fn(C[i][0] * ASPECT, C[i][1]);
+  for (let i = 0; i < C.length; i++) {
+    const v = fn(C[i][0] * k, C[i][1]);
     if (v > bv) { bv = v; best = i; }
   }
   return best;
@@ -76,7 +76,19 @@ export default {
     const q = quadFrame(C);
     const lw = Math.max(1, p.width * 0.0016 * pxPerUnit(q, w, h));
     const ins = lw / 2;
-    const P = [[ins, ins], [w - ins, ins], [w - ins, h - ins], [ins, h - ins]];
+    // 삼각형·다각형 면은 그 모양의 둘레를, 사각형은 캔버스 둘레를 (선 굵기 절반만큼 안쪽으로)
+    const shape = Array.isArray(f.shape) && f.shape.length >= 3 ? f.shape : null;
+    let P;
+    if (shape) {
+      const mx = shape.reduce((a, q) => a + q[0], 0) / shape.length, my = shape.reduce((a, q) => a + q[1], 0) / shape.length;
+      P = shape.map(([x, y]) => {
+        const dx = mx - x, dy = my - y, L = Math.hypot(dx, dy) || 1, k = Math.min(ins * 1.4, L * 0.5) / L;
+        return [x + dx * k, y + dy * k];
+      });
+    } else {
+      P = [[ins, ins], [w - ins, ins], [w - ins, h - ins], [ins, h - ins]];
+    }
+    const N = P.length;
     const col = pal(f.palette, f.boxIndex || 0);
     const hot = mix(col, WHITE, 0.45);
     const both = p.way !== 'one';
@@ -91,16 +103,24 @@ export default {
     if (p.base > 0) {
       ctx.strokeStyle = css(col, p.base);
       ctx.lineWidth = lw;
-      ctx.strokeRect(ins, ins, w - 2 * ins, h - 2 * ins);
+      ctx.beginPath();
+      P.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+      ctx.closePath();
+      ctx.stroke();
     }
 
-    const s0 = startCorner(f.face, C);
+    const s0 = shape ? startCorner(f.face, P, 1) : startCorner(f.face, C);
+    const range = (n) => Array.from({ length: n + 1 }, (_, k) => k);
     const paths = [];
     if (both) {
-      for (const d of [1, -1]) paths.push([0, 1, 2].map((k) => P[mod(s0 + d * k, 4)]));
+      // 양쪽으로 둘레 절반씩 — 홀수 꼭짓점이어도 두 빛이 같은 꼭짓점에서 동시에 만남 (변마다 같은 시간)
+      paths.push(range(Math.ceil(N / 2)).map((k) => P[mod(s0 + k, N)]));
+      paths.push(range(Math.floor(N / 2)).map((k) => P[mod(s0 - k, N)]));
     } else {
-      const d = signedArea(C) >= 0 ? 1 : -1; // 화면에서 시계 방향
-      paths.push([0, 1, 2, 3, 4].map((k) => P[mod(s0 + d * k, 4)]));
+      let area = 0;
+      if (shape) for (let i = 0; i < N; i++) area += P[i][0] * P[(i + 1) % N][1] - P[(i + 1) % N][0] * P[i][1];
+      const d = (shape ? area : signedArea(C)) >= 0 ? 1 : -1; // 화면에서 시계 방향
+      paths.push(range(N).map((k) => P[mod(s0 + d * k, N)]));
     }
 
     for (const pts of paths) {
