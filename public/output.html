@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>매핑 출력</title>
+  <link rel="stylesheet" href="/css/output.css">
+</head>
+<body>
+  <!-- 프로젝터 화면: 이 창을 프로젝터 쪽 모니터로 옮긴 뒤 더블클릭(또는 F) → 전체화면 -->
+  <div id="stage"></div>
+  <div id="hint">더블클릭 또는 F 키: 전체화면</div>
+  <div id="editbar" hidden>
+    <div class="row1">
+      <b>매핑 모드</b>
+      <span class="sel" id="ebsel">선택 없음</span>
+      <span class="test">테스트 패턴 <i id="ebtest">끔</i> (T)</span>
+      <em id="netstat" hidden>연결 끊김</em>
+    </div>
+    <div class="row2">
+      <span>모서리·면 드래그</span>
+      <span>방향키 1px · Shift 10px</span>
+      <span>Tab 다음 모서리</span>
+      <span>[ ] 다른 면</span>
+      <span>Shift+드래그 미세</span>
+      <span>Alt 자석 끄기</span>
+      <span>Esc 선택 해제</span>
+      <span>H 안내 숨김</span>
+      <span>F 전체화면</span>
+      <span>E 매핑 끝</span>
+    </div>
+  </div>
+  <script type="module" src="/js/output.js"></script>
+</body>
+</html>

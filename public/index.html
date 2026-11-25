@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>매핑 · 조작</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="css/control.css">
+  <script type="module" src="js/control.js"></script>
+</head>
+<body>
+  <!-- 상단 바: 출력 창 · 편집/테스트/블랙아웃/밝기 · 되돌리기 · 파일 · 저장 상태 -->
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark" data-icon="cube"></span><h1>매핑</h1></div>
+
+    <div class="tb-group">
+      <button id="btnOutput" type="button" class="btn primary" data-icon="external">출력 화면 열기</button>
+      <p class="tb-hint">열린 창을 프로젝터 화면으로 옮긴 뒤 더블클릭</p>
+    </div>
+
+    <div class="tb-sep"></div>
+
+    <div class="tb-group">
+      <button id="btnEdit" type="button" class="btn toggle" aria-pressed="false">매핑 모드</button>
+      <label class="tb-field"><span>테스트 패턴</span><select id="selTest" class="inp" title="테스트 패턴 (T)"></select></label>
+      <button id="btnBlackout" type="button" class="btn toggle danger" aria-pressed="false" title="블랙아웃 (B)">블랙아웃</button>
+      <label class="tb-field bright" title="출력 밝기">
+        <span>밝기</span>
+        <input id="rngBright" type="range" min="0" max="1" step="0.01" value="1">
+        <output id="valBright">100%</output>
+      </label>
+    </div>
+
+    <div class="grow"></div>
+
+    <div class="tb-group">
+      <button id="btnUndo" type="button" class="icon-btn" data-icon="undo" aria-label="되돌리기" disabled></button>
+      <button id="btnRedo" type="button" class="icon-btn" data-icon="redo" aria-label="다시 실행" disabled></button>
+      <span class="tb-sep sm"></span>
+      <button id="btnExport" type="button" class="btn ghost" data-icon="download" title="지금 설정을 JSON 파일로 저장">내보내기</button>
+      <button id="btnImport" type="button" class="btn ghost" data-icon="upload" title="JSON 파일에서 설정 불러오기">불러오기</button>
+      <input id="fileImport" type="file" accept=".json,application/json" hidden>
+      <div id="saveStatus" class="save-status" data-state="saved" title="서버 저장 상태"><i></i><span>저장됨</span></div>
+    </div>
+  </header>
+
+  <main class="app">
+    <!-- 왼쪽: 면 -->
+    <aside class="panel left">
+      <div class="panel-head">
+        <h2>면</h2><span id="surfCount" class="count"></span>
+      </div>
+      <div class="toolbar">
+        <button id="btnAddBox" type="button" class="btn" data-icon="cube" title="윗면·왼쪽·오른쪽 3면짜리 상자를 가운데 근처에 추가">박스 추가</button>
+        <button id="btnAddFace" type="button" class="btn" data-icon="quad" title="사각형 면 하나를 가운데에 추가">면 추가</button>
+        <button id="btnDup" type="button" class="btn" data-icon="copy" title="선택한 면 복제" disabled>복제</button>
+      </div>
+      <div class="col-head" aria-hidden="true"><span>#</span><span>이름</span><span>면 종류</span><span>박스</span><span></span><span></span></div>
+      <div id="surfList" class="surf-list"></div>
+      <!-- 선택한 면의 실제 크기: 여러 면에 이어 붙인 영상이 늘어나지 않게 -->
+      <div id="sizeBox" class="size-box" hidden>
+        <div class="sb-head"><b>실제 크기</b><span id="sizeName"></span></div>
+        <div class="sb-row">
+          <label>가로 <input id="sizeW" class="inp" type="number" min="1" step="0.5" placeholder="자동"></label>
+          <label>세로 <input id="sizeH" class="inp" type="number" min="1" step="0.5" placeholder="자동"></label>
+          <span class="unit">cm</span>
+          <button id="sizeAuto" type="button" class="btn ghost" title="입력 지우기 → 프로젝터에 비친 크기로 짐작">자동</button>
+        </div>
+        <p class="sb-hint">줄자로 잰 면의 크기예요. 넣으면 같은 박스로 묶은 면에 영상을 이어 붙일 때 실제 비율대로 나눠서 늘어나지 않아요.</p>
+      </div>
+    </aside>
+
+    <!-- 가운데: 미리보기 + 재생 -->
+    <section class="center">
+      <div class="stage-head">
+        <span class="sh-title">미리보기</span>
+        <span id="stageSize" class="sh-size"></span>
+        <span id="chipOut" class="chip out none">출력 창 없음</span>
+        <span class="grow"></span>
+        <span id="chipEdit" class="chip edit" hidden>매핑 모드 · 격자 표시 중</span>
+        <span id="chipTest" class="chip test" hidden></span>
+        <span id="chipBlackout" class="chip danger" hidden>블랙아웃</span>
+      </div>
+      <div id="stageWrap" class="stage-wrap">
+        <div id="stage" class="stage"></div>
+      </div>
+      <div class="stage-foot">
+        <span id="selInfo" class="sel-info"></span>
+        <span class="keys">
+          <span><kbd>드래그</kbd> 모서리·면 이동</span>
+          <span><kbd>Shift</kbd>+드래그 미세</span>
+          <span><kbd>Alt</kbd> 스냅 끔</span>
+          <span><kbd>⌘/Ctrl</kbd> 겹친 모서리 함께</span>
+          <span title="미리보기를 한 번 누른 뒤에만 (그 밖엔 ←/→ 가 장면 이동)"><kbd>방향키</kbd> 1px · <kbd>Shift</kbd> 10px</span>
+          <span><kbd>Tab</kbd> 모서리</span>
+          <span><kbd>[</kbd><kbd>]</kbd> 면</span>
+          <span><kbd>Esc</kbd> 선택 해제</span>
+        </span>
+      </div>
+
+      <div class="transport">
+        <div class="tp-buttons">
+          <button id="btnPrev" type="button" class="btn tp" data-icon="prev" title="이전 장면 (←)">이전</button>
+          <button id="btnPlay" type="button" class="btn tp play"></button>
+          <button id="btnNext" type="button" class="btn tp next" data-icon="next" title="다음 장면 (→)">다음</button>
+        </div>
+        <div class="tp-info">
+          <div class="tp-line">
+            <span id="tpIndex" class="tp-index"></span>
+            <span id="tpName" class="tp-name"></span>
+            <span id="tpEffect" class="tp-effect"></span>
+            <span id="tpMode" class="tp-mode"></span>
+            <span class="grow"></span>
+            <span id="tpTime" class="tp-time"></span>
+          </div>
+          <div id="tpBar" class="tp-bar" title="눌러서 장면 안에서 위치 옮기기"><div id="tpFill" class="tp-fill"></div></div>
+        </div>
+        <label class="tp-fade" title="장면이 바뀔 때 겹쳐 넘어가는 시간">
+          <span>전환</span>
+          <input id="inpFade" class="inp" type="number" min="0" max="10" step="0.1" data-fk="fade">
+          <span class="unit">초</span>
+        </label>
+      </div>
+    </section>
+
+    <!-- 오른쪽: 장면 · 설정 · 미디어 -->
+    <aside class="panel right">
+      <div class="panel-head">
+        <h2>장면</h2><span id="sceneCount" class="count"></span>
+        <span class="grow"></span>
+        <button id="btnAddScene" type="button" class="btn primary sm" data-icon="plus">장면 추가</button>
+      </div>
+      <div id="sceneList" class="scene-list"></div>
+      <div class="panel-scroll">
+        <section id="inspector" class="sec inspector"></section>
+        <section class="sec media">
+          <div class="sec-head">
+            <h3>미디어</h3><span id="mediaCount" class="count"></span>
+            <span class="grow"></span>
+            <button id="btnUpload" type="button" class="btn sm" data-icon="upload" title="이미지·영상 올리기 (여러 개 가능, 창에 끌어 놓아도 돼요)">올리기</button>
+          </div>
+          <div id="uploadQueue" class="upload-queue"></div>
+          <div id="mediaList" class="media-list"></div>
+        </section>
+      </div>
+    </aside>
+  </main>
+
+  <!-- 장면 추가: 효과 고르기 -->
+  <div id="picker" class="modal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="pickerTitle">
+      <div class="modal-head">
+        <h3 id="pickerTitle">효과 고르기</h3>
+        <span class="muted">선택한 장면 바로 다음에 추가돼요</span>
+        <span class="grow"></span>
+        <button id="btnPickerClose" type="button" class="icon-btn" data-icon="close" title="닫기 (Esc)" aria-label="닫기"></button>
+      </div>
+      <div id="pickerCards" class="cards"></div>
+    </div>
+  </div>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+  <div id="boot" class="boot"><span class="spinner"></span>불러오는 중…</div>
+</body>
+</html>
