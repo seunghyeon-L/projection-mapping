@@ -1,9 +1,9 @@
 // 매핑 — 조작 화면 (control page)
-// 레이아웃: 왼쪽 "면" 목록 | 가운데 미리보기 + 재생 | 오른쪽 "장면" 목록 · 설정 · 미디어
+// 레이아웃: 왼쪽 "레이어" · "면" 목록 | 가운데 미리보기 + 재생 | 오른쪽 "장면" 목록 · 설정 · 미디어
 // 상태는 store 한 곳에만 있고, 바꿀 때는 항상 store.update() 를 거친다.
 // 화면은 바뀐 부분만 고친다: 입력 중인 칸(포커스)은 건드리지 않고, 60fps 드래그(transient) 땐 패널을 다시 그리지 않는다.
 
-import { createStore, uid, normalizeState } from './state.js';
+import { createStore, uid, normalizeState, MAX_LAYERS } from './state.js';
 import { currentScene, jumpTo, sceneDuration } from './playback.js';
 import { Renderer, computeLayout, surfaceInfo, globalInfo, surfacesPath } from './renderer.js';
 import { Editor } from './editor.js';
@@ -53,6 +53,7 @@ const ICONS = {
   quad: '<path d="M3.2 4.2l9.4-1.4.8 10.2-10.8.6z"/>',
   tri: '<path d="M8 2.4l6 10.8H2z"/>',
   poly: '<path d="M8 1.9l5.4 3.1v6L8 14.1 2.6 11V5z"/>',
+  circle: '<circle cx="8" cy="8" r="5.6"/>',
   image: '<rect x="2.2" y="3" width="11.6" height="10" rx="1.6"/><circle cx="6" cy="6.6" r="1.2"/><path d="M2.6 11.8l3.4-3.2 2.4 2.2 2-1.8 3 2.8"/>',
   video: '<rect x="2" y="4" width="8.6" height="8" rx="1.6"/><path d="M10.6 7l3.4-2v6l-3.4-2"/>',
   close: '<path d="M4 4l8 8M12 4l-8 8"/>',
@@ -192,6 +193,7 @@ let editor = null;
 const ui = {
   selScene: null,                           // 오른쪽 설정 패널에 열린 장면 id
   sel: { surfaceId: null, corner: -1 },     // 편집기 선택(미리보기와 공유)
+  layer: null,                              // 지금 고른 레이어 — 새로 만드는 면이 여기로 들어감
   pickerOpen: false,
   outWin: null,
   dirty: true,                              // 다음 프레임에 패널 갱신
@@ -237,8 +239,10 @@ async function boot() {
   if (typeof store.onMedia === 'function') store.onMedia(() => { ui.dirty = true; });
 
   wireTopbar();
+  wireLayers();
   wireSurfaces();
   wireSizeBox();
+  wireSelBox();
   wireTransport();
   wireScenes();
   wireMedia();
@@ -289,6 +293,7 @@ function render() {
   }
   if (ui.sel.surfaceId && !st.surfaces.some((s) => s.id === ui.sel.surfaceId)) selectSurface(null);
   renderTop(st);
+  renderLayers(st);
   renderSurfaces(st);
   renderTransportStatic(st);
   renderScenes(st);
@@ -302,7 +307,7 @@ function render() {
 // 같은 브라우저의 출력 창(channel)에서 한 모서리 편집도 같은 사람의 작업이므로 기록한다.
 
 const hist = { undo: [], redo: [], last: null, lastKey: '', key: null, at: 0, pending: null, applying: false };
-const snapOf = (st) => ({ surfaces: st.surfaces, scenes: st.scenes, fade: st.playback?.fade });
+const snapOf = (st) => ({ layers: st.layers, surfaces: st.surfaces, scenes: st.scenes, fade: st.playback?.fade });
 
 // 모든 로컬 변경은 여기로. coalesce 키가 같으면 1.5초 안의 연속 변경을 한 단계로 묶는다.
 function commit(mutator, { transient = false, coalesce = null } = {}) {
@@ -348,6 +353,7 @@ function applySnap(snap) {
   try {
     store.update((d) => {
       const cur = currentScene(d);
+      if (snap.layers) d.layers = structuredClone(snap.layers);
       d.surfaces = structuredClone(snap.surfaces);
       d.scenes = structuredClone(snap.scenes);
       if (snap.fade != null) d.playback.fade = snap.fade;
@@ -592,7 +598,7 @@ async function importJSON(file) {
     if (!src || typeof src !== 'object' || (!hasS && !hasC)) throw new Error('형식');
     const ns = normalizeState(src);
     commit((d) => {
-      if (hasS) d.surfaces = ns.surfaces;
+      if (hasS) { d.surfaces = ns.surfaces; d.layers = ns.layers; } // 면은 자기 레이어와 함께
       if (hasC) {
         d.scenes = ns.scenes;
         if (src.playback && typeof src.playback === 'object' && 'fade' in src.playback) d.playback.fade = ns.playback.fade;
@@ -609,6 +615,214 @@ async function importJSON(file) {
   }
 }
 
+/* ───────────────────────── 왼쪽 위: 레이어 ───────────────────────── */
+// 목록은 위에 그려지는 레이어가 위 줄 (state.layers 는 아래→위 순서라 거꾸로 보여 줌)
+
+let layerSig = '';
+const layerRows = new Map();   // layerId → refs
+let hiddenLayers = new Set();
+
+const findL = (d, id) => (d.layers || []).find((l) => l.id === id);
+function activeLayer(st) {
+  const ls = st.layers || [];
+  if (ls.some((l) => l.id === ui.layer)) return ui.layer;
+  return ls.length ? ls[ls.length - 1].id : undefined;
+}
+
+function wireLayers() {
+  $('btnAddLayer').addEventListener('click', addLayer);
+}
+
+function renderLayers(st) {
+  const layers = st.layers || [];
+  const sceneKey = st.scenes.map((c) => `${c.id}:${sceneName(c)}`).join('|');
+  const sig = layers.map((l) => l.id).join(',') + '#' + sceneKey;
+  const list = $('layerList');
+  if (sig !== layerSig) {
+    layerSig = sig;
+    preserveFocus(list, () => {
+      layerRows.clear();
+      list.replaceChildren(...[...layers].reverse().map((l) => buildLayerRow(l, st)));
+    });
+  }
+  const counts = new Map();
+  for (const x of st.surfaces) counts.set(x.layer, (counts.get(x.layer) || 0) + 1);
+  layers.forEach((l, i) => {
+    const r = layerRows.get(l.id);
+    if (!r) return;
+    setVal(r.name, l.name);
+    setVal(r.scene, l.scene || '');
+    const vis = l.visible !== false;
+    r.row.classList.toggle('hidden', !vis);
+    if (r.eyeOn !== vis) {
+      r.eyeOn = vis;
+      r.eye.replaceChildren(icon(vis ? 'eye' : 'eyeOff'));
+      r.eye.classList.toggle('is-off', !vis);
+      r.eye.title = vis ? '레이어 숨기기 (출력에서 빠짐)' : '레이어 보이기';
+    }
+    r.up.disabled = i === layers.length - 1;
+    r.down.disabled = i === 0;
+    r.del.disabled = layers.length <= 1;
+    r.row.title = `면 ${counts.get(l.id) || 0}개 · 위 레이어의 면이 아래 레이어를 가려요`;
+  });
+  setText($('layerCount'), layers.length > 1 ? `${layers.length}개` : '');
+  $('btnAddLayer').disabled = layers.length >= MAX_LAYERS;
+  patchLayerActive(st);
+}
+
+function buildLayerRow(l) {
+  const id = l.id;
+  const eye = h('button', {
+    type: 'button', class: 'icon-btn leye', 'aria-label': '레이어 보이기/숨기기',
+    onclick: () => commit((d) => { const x = findL(d, id); if (x) x.visible = x.visible === false; }),
+  });
+  const name = h('input', {
+    class: 'inp lname', type: 'text', spellcheck: 'false', autocomplete: 'off', 'aria-label': '레이어 이름', 'data-fk': `ln:${id}`,
+    oninput: (e) => {
+      const v = e.target.value;
+      commit((d) => { const x = findL(d, id); if (x) x.name = v; }, { coalesce: `ln:${id}` });
+    },
+  });
+  const st = store.get();
+  const scene = h('select', {
+    class: 'inp lscene', 'aria-label': '이 레이어에 나오는 장면', 'data-fk': `lc:${id}`,
+    title: '재생 목록 따라감 = 가운데 재생을 그대로 · 장면을 고르면 이 레이어는 그 장면만 계속',
+    onchange: (e) => setLayerScene(id, e.target.value),
+  }, h('option', { value: '' }, '재생 목록 따라감'),
+  st.scenes.map((c, i) => h('option', { value: c.id }, `고정 · ${i + 1}. ${sceneName(c)}`)));
+  const up = iconBtn('up', '위로 (앞으로 — 다른 레이어를 가림)', () => moveLayer(id, 1));
+  const down = iconBtn('down', '아래로 (뒤로)', () => moveLayer(id, -1));
+  const del = iconBtn('trash', '레이어 삭제 (면은 바로 아래 레이어로 옮겨요)', () => deleteLayer(id), 'danger ldel');
+  const row = h('div', { class: 'lrow', dataset: { id } }, eye, name, scene, up, down, del);
+  row.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('button')) return;
+    ui.layer = id;
+    patchLayerActive(store.get());
+  });
+  layerRows.set(id, { row, eye, name, scene, up, down, del, eyeOn: null });
+  return row;
+}
+
+function patchLayerActive(st) {
+  const act = activeLayer(st);
+  for (const [id, r] of layerRows) r.row.classList.toggle('active', id === act && (st.layers || []).length > 1);
+}
+
+function addLayer() {
+  const st = store.get();
+  if ((st.layers || []).length >= MAX_LAYERS) return toast(`레이어는 ${MAX_LAYERS}개까지예요`);
+  const names = new Set((st.layers || []).map((l) => l.name));
+  let n = (st.layers || []).length + 1;
+  while (names.has(`레이어 ${n}`)) n++;
+  const layer = { id: uid('l'), name: `레이어 ${n}`, visible: true, scene: null, since: 0 };
+  commit((d) => { d.layers.push(layer); });
+  ui.layer = layer.id;
+  // 고른 면이 있으면 이 레이어로 데려갈지 묻지 않고 그대로 둔다 — 새 면을 만들면 이 레이어로 들어감
+  toast(`${layer.name} 추가 — 지금부터 만드는 면이 이 레이어로 들어가요 (맨 위에 그려짐)`);
+}
+
+function moveLayer(id, dir) {
+  commit((d) => {
+    const i = d.layers.findIndex((l) => l.id === id);
+    const j = i + dir;
+    if (i < 0 || j < 0 || j >= d.layers.length) return;
+    [d.layers[i], d.layers[j]] = [d.layers[j], d.layers[i]];
+  });
+}
+
+function deleteLayer(id) {
+  const st = store.get();
+  const layers = st.layers || [];
+  if (layers.length <= 1) return;
+  const i = layers.findIndex((l) => l.id === id);
+  if (i < 0) return;
+  const to = layers[i > 0 ? i - 1 : 1];
+  const n = st.surfaces.filter((x) => x.layer === id).length;
+  commit((d) => {
+    d.layers = d.layers.filter((l) => l.id !== id);
+    for (const x of d.surfaces) if (x.layer === id) x.layer = to.id;
+  });
+  if (ui.layer === id) ui.layer = to.id;
+  toast(`${layers[i].name} 삭제${n ? ` — 면 ${n}개는 ${to.name}(으)로` : ''} · ${KEY_UNDO} 로 되돌리기`);
+}
+
+function setLayerScene(id, sceneId) {
+  commit((d) => {
+    const x = findL(d, id);
+    if (!x) return;
+    x.scene = sceneId || null;
+    x.since = sceneId ? Date.now() : 0; // 고정한 순간부터 그 장면이 처음부터
+  });
+}
+
+/* 선택한 면 칸: 레이어 · 모양 */
+function wireSelBox() {
+  $('selLayer').addEventListener('change', (e) => {
+    const id = ui.sel.surfaceId, to = e.target.value;
+    if (!id || !to) return;
+    commit((d) => { const x = findS(d, id); if (x) x.layer = to; });
+    ui.layer = to;
+  });
+  $('ordBack').addEventListener('click', () => reorderSurface('back'));
+  $('ordDown').addEventListener('click', () => reorderSurface(-1));
+  $('ordUp').addEventListener('click', () => reorderSurface(1));
+  $('ordFront').addEventListener('click', () => reorderSurface('front'));
+  $('selShape').addEventListener('change', (e) => {
+    const id = ui.sel.surfaceId, v = e.target.value;
+    if (!id) return;
+    commit((d) => {
+      const x = findS(d, id);
+      if (!x) return;
+      if (v === 'ellipse' && x.corners.length === 4) x.shape = 'ellipse'; else delete x.shape;
+    });
+  });
+}
+
+// 같은 레이어 안에서 면의 앞뒤 순서 바꾸기 (목록에서 뒤에 있는 면이 앞에 그려짐).
+// how: 1 = 한 칸 앞으로, -1 = 한 칸 뒤로, 'front' / 'back' = 맨 앞 / 맨 뒤
+function reorderSurface(how) {
+  const id = ui.sel.surfaceId;
+  if (!id) return;
+  commit((d) => {
+    const i = d.surfaces.findIndex((x) => x.id === id);
+    if (i < 0) return;
+    const s = d.surfaces[i];
+    const peers = d.surfaces.map((x, k) => (x.layer === s.layer ? k : -1)).filter((k) => k >= 0); // 같은 레이어 면들의 자리
+    const at = peers.indexOf(i);
+    const to = how === 'front' ? peers.length - 1 : how === 'back' ? 0 : at + how;
+    if (to < 0 || to >= peers.length || to === at) return;
+    // 같은 레이어 면들만 순서를 바꿔 원래 자리들에 다시 넣는다 (다른 레이어 면의 자리는 그대로)
+    const order = peers.map((k) => d.surfaces[k]);
+    order.splice(at, 1);
+    order.splice(to, 0, s);
+    peers.forEach((k, n) => { d.surfaces[k] = order[n]; });
+  });
+}
+
+let selLayerSig = '';
+function patchSelBox(st, s) {
+  $('selBox').hidden = !s;
+  if (!s) return;
+  setText($('selName'), s.name || '');
+  const layers = st.layers || [];
+  const sig = layers.map((l) => `${l.id}:${l.name}`).join('|');
+  const sel = $('selLayer');
+  if (sig !== selLayerSig) {
+    selLayerSig = sig;
+    sel.replaceChildren(...[...layers].reverse().map((l) => h('option', { value: l.id }, l.name)));
+  }
+  setVal(sel, s.layer);
+  const shape = $('selShape');
+  setVal(shape, s.shape === 'ellipse' ? 'ellipse' : 'poly');
+  shape.disabled = s.corners.length !== 4 && s.shape !== 'ellipse';
+  // 겹침 순서: 같은 레이어 면들 가운데 몇 번째인지 (1 = 맨 뒤)
+  const peers = st.surfaces.filter((x) => x.layer === s.layer);
+  const at = peers.findIndex((x) => x.id === s.id);
+  setText($('selOrder'), `${at + 1}/${peers.length}`);
+  $('ordBack').disabled = $('ordDown').disabled = at <= 0;
+  $('ordFront').disabled = $('ordUp').disabled = at >= peers.length - 1;
+}
+
 /* ───────────────────────── 왼쪽: 면 ───────────────────────── */
 
 let surfSig = '';
@@ -620,16 +834,43 @@ function wireSurfaces() {
   $('btnAddFace').addEventListener('click', addFace);
   $('btnAddTri').addEventListener('click', () => addPolygon(3));
   $('btnAddPoly').addEventListener('click', () => addPolygon(6));
+  $('btnAddCircle').addEventListener('click', addCircle);
   $('btnDup').addEventListener('click', duplicateSurface);
 }
 
-function groupByBox(surfaces) {
-  const map = new Map();
-  for (const s of surfaces) {
-    if (!map.has(s.box)) map.set(s.box, []);
-    map.get(s.box).push(s);
+// 면 목록은 겹침 순서대로 보여 준다: 위쪽 줄일수록 앞 (레이어 목록과 같은 방향).
+// 레이어(앞→뒤)마다, 그 안의 면을 앞→뒤로. 같은 박스 번호가 이어지면 한 묶음으로.
+function groupByBox(st) {
+  const layers = [...(st.layers || [])].reverse();
+  const out = [];
+  for (const layer of layers) {
+    const items = st.surfaces.filter((s) => s.layer === layer.id).reverse();
+    let run = null;
+    for (const s of items) {
+      if (!run || run.box !== s.box) { run = { box: s.box, layer, items: [], key: `${layer.id}/${s.id}` }; out.push(run); }
+      run.items.push(s);
+    }
   }
-  return [...map.entries()].sort((a, b) => a[0] - b[0]).map(([box, items]) => ({ box, items }));
+  return out;
+}
+
+// 끌어서 순서 바꾸기: 면 id 를 target 면의 바로 앞(위 줄)이나 바로 뒤(아래 줄)로. 다른 레이어의 면 위에 놓으면 그 레이어로 옮겨 간다.
+let dragSurf = null;
+function moveSurfaceNear(id, targetId, front) {
+  if (!id || id === targetId) return;
+  commit((d) => {
+    const i = d.surfaces.findIndex((x) => x.id === id);
+    const t = findS(d, targetId);
+    if (i < 0 || !t) return;
+    const [s] = d.surfaces.splice(i, 1);
+    s.layer = t.layer;
+    const ti = d.surfaces.indexOf(t);
+    d.surfaces.splice(front ? ti + 1 : ti, 0, s);   // 목록에서 뒤에 있을수록 앞에 그려짐
+  });
+  selectSurface(id);
+}
+function clearDropMarks() {
+  for (const r of surfRows.values()) r.row.classList.remove('drop-above', 'drop-below', 'dragging');
 }
 
 // 번호 = 상태 목록 순서 + 1 (출력 화면 "면 번호" 테스트 패턴과 같은 번호)
@@ -638,8 +879,10 @@ function surfaceNumbers(surfaces) {
 }
 
 function renderSurfaces(st) {
-  const groups = groupByBox(st.surfaces);
-  const sig = groups.map((g) => `${g.box}:${g.items.map((s) => s.id).join(',')}`).join('|');
+  hiddenLayers = new Set((st.layers || []).filter((l) => l.visible === false).map((l) => l.id));
+  const groups = groupByBox(st);
+  const multi = (st.layers || []).length > 1;
+  const sig = (multi ? 'L' : '') + groups.map((g) => `${g.layer.id}:${g.layer.name}:${g.box}:${g.items.map((s) => s.id).join(',')}`).join('|');
   const list = $('surfList');
   if (sig !== surfSig) {
     surfSig = sig;
@@ -650,7 +893,16 @@ function renderSurfaces(st) {
         list.replaceChildren(h('div', { class: 'empty' }, '면이 없어요.', h('br'), '"박스 추가"로 상자 하나(3면)를 만들어 시작하세요.'));
         return;
       }
-      list.replaceChildren(...groups.map((g) => h('div', { class: 'bgroup' }, buildBoxHead(g.box), g.items.map(buildSurfRow))));
+      const kids = [];
+      let lastLayer = null;
+      for (const g of groups) {
+        if (multi && g.layer.id !== lastLayer) {
+          lastLayer = g.layer.id;
+          kids.push(h('div', { class: 'lhead' }, h('span', { class: 'ltag' }, '레이어'), g.layer.name));
+        }
+        kids.push(h('div', { class: 'bgroup' }, buildBoxHead(g.box, g.key), g.items.map(buildSurfRow)));
+      }
+      list.replaceChildren(...kids);
     });
   }
 
@@ -663,6 +915,9 @@ function renderSurfaces(st) {
     setVal(r.face, s.face);
     setVal(r.box, s.box);
     r.row.classList.toggle('off', !s.enabled);
+    const hid = hiddenLayers.has(s.layer);
+    r.row.classList.toggle('lhid', hid);
+    r.row.title = hid ? '숨긴 레이어의 면 — 출력에 나오지 않아요' : '';
     if (r.eyeOn !== !!s.enabled) {
       r.eyeOn = !!s.enabled;
       r.eye.replaceChildren(icon(s.enabled ? 'eye' : 'eyeOff'));
@@ -671,7 +926,7 @@ function renderSurfaces(st) {
     }
   }
   for (const g of groups) {
-    const b = boxHeads.get(g.box);
+    const b = boxHeads.get(g.key);
     if (!b) continue;
     const on = g.items.filter((s) => s.enabled).length;
     setText(b.count, on === g.items.length ? `${g.items.length}면` : `${on}/${g.items.length}면 켜짐`);
@@ -683,11 +938,11 @@ function renderSurfaces(st) {
     }
     b.head.classList.toggle('off', !anyOn);
   }
-  setText($('surfCount'), st.surfaces.length ? `박스 ${groups.length} · 면 ${st.surfaces.length}` : '');
+  setText($('surfCount'), st.surfaces.length ? `박스 ${new Set(st.surfaces.map((s) => s.box)).size} · 면 ${st.surfaces.length}` : '');
   patchSurfSelection(st);
 }
 
-function buildBoxHead(box) {
+function buildBoxHead(box, key = box) {
   const count = h('span', { class: 'bcount' });
   const eye = iconBtn('eye', '박스 전체 켜기/끄기', () => toggleBox(box));
   const head = h('div', { class: 'bhead', title: '눌러서 이 박스의 첫 면 선택' },
@@ -700,13 +955,21 @@ function buildBoxHead(box) {
     const first = store.get().surfaces.find((s) => s.box === box);
     if (first) selectSurface(first.id);
   });
-  boxHeads.set(box, { head, count, eye, eyeOn: null });
+  boxHeads.set(key, { box, head, count, eye, eyeOn: null });
   return head;
 }
 
 function buildSurfRow(s) {
   const id = s.id;
-  const num = h('span', { class: 'snum' });
+  // 번호 칸 = 끄는 손잡이 (입력칸에서는 글자 고르기가 되어야 하므로 줄 전체를 끌게 하지 않는다)
+  const num = h('span', { class: 'snum', draggable: 'true', title: '끌어서 순서 바꾸기 — 위쪽 줄일수록 앞에 그려져요' });
+  num.addEventListener('dragstart', (e) => {
+    dragSurf = id;
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', id);
+    row.classList.add('dragging');
+  });
+  num.addEventListener('dragend', () => { dragSurf = null; clearDropMarks(); });
   const name = h('input', {
     class: 'inp sname', type: 'text', spellcheck: 'false', autocomplete: 'off', 'aria-label': '면 이름', 'data-fk': `sn:${id}`,
     oninput: (e) => {
@@ -726,6 +989,24 @@ function buildSurfRow(s) {
   });
   const del = iconBtn('trash', '면 삭제', () => deleteSurfaces([id]), 'danger sdel');
   const row = h('div', { class: 'srow', dataset: { id } }, num, name, face, box, eye, del);
+  const upperHalf = (e) => { const r = row.getBoundingClientRect(); return e.clientY < r.top + r.height / 2; };
+  row.addEventListener('dragover', (e) => {
+    if (!dragSurf || dragSurf === id) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    const up = upperHalf(e);
+    row.classList.toggle('drop-above', up);
+    row.classList.toggle('drop-below', !up);
+  });
+  row.addEventListener('dragleave', () => row.classList.remove('drop-above', 'drop-below'));
+  row.addEventListener('drop', (e) => {
+    if (!dragSurf || dragSurf === id) return;
+    e.preventDefault();
+    const moved = dragSurf, front = upperHalf(e);
+    dragSurf = null;
+    clearDropMarks();
+    moveSurfaceNear(moved, id, front);
+  });
   // 줄의 어디를 눌러도(삭제 버튼 빼고) 편집기에서 그 면이 선택된다
   row.addEventListener('pointerdown', (e) => { if (!e.target.closest('.sdel')) selectSurface(id); });
   row.addEventListener('focusin', () => { if (ui.sel.surfaceId !== id) selectSurface(id); });
@@ -737,6 +1018,18 @@ function selectSurface(id, corner = -1) {
   try { editor?.select(id, corner); } catch (err) { console.warn('[control] editor.select', err); }
   ui.sel = { surfaceId: id, corner: id ? corner : -1 };
   if (store) patchSurfSelection(store.get());
+}
+
+// 면을 고르면 그 면의 레이어가 "지금 레이어"가 된다 (다음에 만드는 면도 같은 레이어로)
+// (선택이 바뀔 때만 — 레이어를 새로 고른 뒤 다시 그릴 때마다 예전 선택 쪽으로 되돌아가지 않게)
+let followedSel = null;
+function followLayer(st, s) {
+  const id = s ? s.id : null;
+  if (id === followedSel) return;
+  followedSel = id;
+  if (!s || s.layer === ui.layer) return;
+  ui.layer = s.layer;
+  patchLayerActive(st);
 }
 
 // 편집기(미리보기 클릭, 출력 창 선택 공유)에서 바뀐 선택을 목록에 반영
@@ -754,7 +1047,9 @@ function patchSurfSelection(st, scroll = false) {
   const selId = ui.sel.surfaceId;
   for (const [id, r] of surfRows) r.row.classList.toggle('sel', id === selId);
   const s = selId ? st.surfaces.find((x) => x.id === selId) : null;
-  for (const [box, b] of boxHeads) b.head.classList.toggle('has-sel', !!s && s.box === box);
+  for (const b of boxHeads.values()) b.head.classList.toggle('has-sel', !!s && s.box === b.box);
+  followLayer(st, s);
+  patchSelBox(st, s);
   $('btnDup').disabled = !s;
   const corner = ui.sel.corner >= 0 && ui.sel.corner < 4 ? ` · ${CORNER_LABEL[ui.sel.corner]} 모서리` : '';
   setText($('selInfo'), s ? `선택: ${s.name || '(이름 없음)'}${corner}` : '미리보기에서 면을 눌러 선택하세요');
@@ -831,8 +1126,10 @@ function deleteSurfaces(ids, label = '') {
   commit((d) => {
     d.surfaces = d.surfaces.filter((s) => !gone.has(s.id));
     for (const sc of d.scenes) {                 // 미디어 장면의 면별 지정도 정리
-      const m = sc.params?.bySurface;
-      if (m && typeof m === 'object') for (const id of ids) delete m[id];
+      for (const key of ['bySurface', 'chars']) {
+        const m = sc.params?.[key];
+        if (m && typeof m === 'object') for (const id of ids) delete m[id];
+      }
     }
   });
   if (gone.has(ui.sel.surfaceId)) selectSurface(null);
@@ -903,8 +1200,9 @@ function addBox() {
   const cubePx = (x, y, k = 1) => isoFaces((dx, dy) => [x + dx, y + dy], s * k).map(([, c]) => c);
   const [ox, oy] = findSpot(st, cubePx, [s * Math.cos(Math.PI / 6), s], s * 0.5);
   const P = (dx, dy) => [round5((ox + dx) / W), round5((oy + dy) / H)];
+  const layer = activeLayer(st);
   const made = isoFaces(P, s).map(([face, corners]) => ({
-    id: uid('s'), name: autoName(box, face), box, face, corners, enabled: true,
+    id: uid('s'), name: autoName(box, face), box, face, corners, enabled: true, layer,
   }));
   commit((d) => { d.surfaces.push(...made); });
   selectSurface(made[0].id);
@@ -919,9 +1217,24 @@ function addFace() {
   const quadPx = (x, y, k = 1) => [[[x - half * k, y - half * k], [x + half * k, y - half * k], [x + half * k, y + half * k], [x - half * k, y + half * k]]];
   const [cx, cy] = findSpot(st, quadPx, [half, half], half * 0.5);
   const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sy]) => [round5((cx + sx * half) / W), round5((cy + sy * half) / H)]);
-  const face = { id: uid('s'), name: autoName(box, 'flat'), box, face: 'flat', corners, enabled: true };
+  const face = { id: uid('s'), name: autoName(box, 'flat'), box, face: 'flat', corners, enabled: true, layer: activeLayer(st) };
   commit((d) => { d.surfaces.push(face); });
   selectSurface(face.id);
+}
+
+// 원 면: 바깥 사각형(꼭짓점 4개) 안에 꽉 찬 원. 사각형 꼭짓점을 끌어 실제 물체(풍선·공)에 맞춘다.
+function addCircle() {
+  const st = store.get();
+  const [W, H] = outSize(st);
+  const box = nextBox(st.surfaces);
+  const half = H * 0.08;
+  const quadPx = (x, y, k = 1) => [[[x - half * k, y - half * k], [x + half * k, y - half * k], [x + half * k, y + half * k], [x - half * k, y + half * k]]];
+  const [cx, cy] = findSpot(st, quadPx, [half, half], half * 0.5);
+  const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sy]) => [round5((cx + sx * half) / W), round5((cy + sy * half) / H)]);
+  const face = { id: uid('s'), name: `${box}번 원`, box, face: 'flat', shape: 'ellipse', corners, enabled: true, layer: activeLayer(st) };
+  commit((d) => { d.surfaces.push(face); });
+  selectSurface(face.id);
+  toast('원 추가 — 바깥 사각형 꼭짓점 4개를 끌어 물체 테두리에 맞추세요');
 }
 
 // 삼각형·다각형 면: 빈자리에 정다각형으로 놓고, 꼭짓점을 끌어 실제 모양에 맞춘다
@@ -939,7 +1252,7 @@ function addPolygon(n) {
     return [round5((cx + Math.cos(a) * r) / W), round5((cy + Math.sin(a) * r) / H)];
   });
   const name = `${box}번 ${n === 3 ? '삼각형' : '다각형'}`;
-  const face = { id: uid('s'), name, box, face: 'flat', corners, enabled: true };
+  const face = { id: uid('s'), name, box, face: 'flat', corners, enabled: true, layer: activeLayer(st) };
   commit((d) => { d.surfaces.push(face); });
   selectSurface(face.id);
   toast(n === 3 ? '삼각형 추가 — 꼭짓점 3개를 끌어 맞추세요'
@@ -1308,6 +1621,7 @@ function renderInspector(st) {
     sc.id, sc.effect,
     usesMedia ? mediaItems().map((m) => m.name).join('\n') : '',
     eff?.id === 'media' ? st.surfaces.map((s) => s.id).join(',') : '',
+    eff?.perSurface ? st.surfaces.map((s) => `${s.id}${s.shape || ''}`).join(',') : '',
   ].join('|');
   if (sig !== inspSig) {
     inspSig = sig;
@@ -1332,7 +1646,7 @@ function effectOptions(current) {
 
 function buildInspector(root, st, sc, eff) {
   const id = sc.id;
-  const refs = { id, params: [], media: new Map(), swatches: new Map() };
+  const refs = { id, params: [], media: new Map(), per: new Map(), swatches: new Map() };
 
   refs.num = h('span', { class: 'tag' });
   refs.live = h('span', { class: 'tag live', hidden: liveId !== id }, '재생 중');
@@ -1387,6 +1701,27 @@ function buildInspector(root, st, sc, eff) {
         : h('div', { class: 'muted' }, '면이 없어요.'));
   }
 
+  // 면마다 고르는 표를 가진 효과 (예: 풍선 쇼의 풍선별 캐릭터) — effect.perSurface
+  let perTable = null;
+  const per = eff?.perSurface;
+  if (per && typeof per.key === 'string' && Array.isArray(per.options)) {
+    const list = [...st.surfaces].reverse().filter((s) => (typeof per.filter === 'function' ? per.filter(s) : true)); // 앞에 있는 면부터
+    perTable = h('div', { class: 'mtable' },
+      h('div', { class: 'sub-head' }, h('h4', null, per.label || '면별 설정'), h('span', { class: 'grow' }), h('span', { class: 'muted' }, per.hint || '')),
+      list.length
+        ? list.map((s) => {
+          const label = h('span', { class: 'mt-name' });
+          const sel = h('select', { class: 'inp', 'data-fk': `i:p:${s.id}` },
+            h('option', { value: '' }, '자동'),
+            per.options.map((o) => h('option', { value: o.value }, o.label)));
+          sel.addEventListener('change', () => setPerSurface(id, per.key, s.id, sel.value));
+          const row = h('div', { class: 'mt-row' }, label, sel);
+          refs.per.set(s.id, { label, sel, row });
+          return row;
+        })
+        : h('div', { class: 'muted' }, per.empty || '면이 없어요.'));
+  }
+
   root.replaceChildren(
     head,
     field('이름', refs.name),
@@ -1394,7 +1729,7 @@ function buildInspector(root, st, sc, eff) {
     refs.desc,
     field('길이', h('div', { class: 'with-unit' }, refs.dur, h('span', { class: 'unit' }, '초'))),
     field('팔레트', swatches, 'stack'),
-    sub, paramBox, table,
+    ...[sub, paramBox, table, perTable].filter(Boolean), // (미디어 표가 없을 때 null 이 "null" 글자로 들어가지 않게)
   );
   insp = refs;
 }
@@ -1534,7 +1869,29 @@ function patchInspector(st, sc, eff) {
       setMediaSelect(m.sel, map[s.id] || '');
     }
   }
+  if (r.per && r.per.size && eff?.perSurface) {
+    const key = eff.perSurface.key;
+    const map = sc.params?.[key] && typeof sc.params[key] === 'object' ? sc.params[key] : {};
+    for (const s of st.surfaces) {
+      const m = r.per.get(s.id);
+      if (!m) continue;
+      setText(m.label, s.name || '(이름 없음)');
+      m.row.classList.toggle('off', !s.enabled);
+      const v = typeof map[s.id] === 'string' ? map[s.id] : '';
+      if (document.activeElement !== m.sel && m.sel.value !== v) m.sel.value = v;
+    }
+  }
   if (r.live) r.live.hidden = liveId !== sc.id;
+}
+function setPerSurface(sceneId, key, surfaceId, value) {
+  commit((d) => {
+    const s = findScene(d, sceneId);
+    if (!s) return;
+    if (!s.params || typeof s.params !== 'object') s.params = {};
+    const m = { ...(s.params[key] && typeof s.params[key] === 'object' ? s.params[key] : {}) };
+    if (value) m[surfaceId] = value; else delete m[surfaceId];
+    s.params[key] = m;
+  });
 }
 
 function changeEffect(id, effId) {

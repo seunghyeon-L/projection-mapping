@@ -327,6 +327,96 @@ await test('삼각형·다각형 면: 상태에 남고, 틀·모양·유효성',
 });
 function ok4() { return [[0, 0], [1, 0], [1, 1], [0, 1]]; }
 
+await test('원 면: 꼭짓점 4개일 때만, 바깥 사각형 안의 타원', async () => {
+  const H = await import('../public/js/homography.js');
+  const sq = [[0.2, 0.2], [0.6, 0.2], [0.6, 0.6], [0.2, 0.6]];
+  const s = normalizeState({ surfaces: [
+    { id: 'c', corners: sq, shape: 'ellipse' },
+    { id: 't', corners: [[0, 0], [1, 0], [0.5, 1]], shape: 'ellipse' }, // 삼각형은 원이 될 수 없음
+    { id: 'x', corners: sq, shape: 'star' },
+  ] });
+  assert.equal(s.surfaces[0].shape, 'ellipse');
+  assert.equal(s.surfaces[1].shape, undefined);
+  assert.equal(s.surfaces[2].shape, undefined);
+  // 둘레 점은 모두 중심에서 반지름 0.2 (정사각형 → 원)
+  const pts = H.ellipsePoints(sq);
+  assert.equal(pts.length, H.ELLIPSE_STEPS);
+  for (const [x, y] of pts) near(Math.hypot(x - 0.4, y - 0.4), 0.2, 1e-9, '원 둘레');
+  // 배치: 틀은 사각형 그대로, 모양은 원(캔버스를 타원으로 자름), 범위·자르기 경로는 원 둘레
+  const { computeLayout, surfacesPath } = await import('../public/js/renderer.js');
+  const L = computeLayout(s, 1000, 1000);
+  const lc = L.list.find((x) => x.id === 'c');
+  assert.ok(lc.ellipse && lc.valid);
+  assert.deepEqual(lc.corners, sq);
+  assert.equal(lc.shape.length, H.ELLIPSE_STEPS);
+  near(lc.center[0], 0.4, 1e-9); near(lc.center[1], 0.4, 1e-9);
+  // 원 안쪽 판정: 사각형 모서리 근처는 원 밖
+  assert.ok(pointInQuad([0.4, 0.4], H.surfaceOutline(s.surfaces[0])));
+  assert.ok(!pointInQuad([0.22, 0.22], H.surfaceOutline(s.surfaces[0])));
+  const calls = [];
+  const ctx = new Proxy({}, { get: (_, k) => (...a) => calls.push(k) });
+  surfacesPath(ctx, 1000, 1000, { list: [lc] });
+  assert.equal(calls.filter((k) => k === 'lineTo').length, H.ELLIPSE_STEPS - 1);
+});
+
+await test('레이어: 정규화 · 쌓는 순서 · 레이어별 묶음', async () => {
+  // 레이어가 없으면 기본 레이어 하나, 모든 면이 그 레이어로
+  const a = normalizeState({ surfaces: [{ id: 'p', corners: ok4() }] });
+  assert.deepEqual(a.layers.map((l) => l.id), ['l_base']);
+  assert.equal(a.surfaces[0].layer, 'l_base');
+  // 없는 레이어를 가리키는 면 → 첫 레이어, 없어진 장면을 고정한 레이어 → 재생 목록 따름, id 중복 정리
+  const b = normalizeState({
+    layers: [{ id: 'l_back', name: '벽' }, { id: 'l_front', name: '풍선', visible: false, scene: 'c_gone' }, { id: 'l_back' }],
+    scenes: [{ id: 'c_a', effect: 'grid' }],
+    surfaces: [
+      { id: 'f1', corners: ok4(), layer: 'l_front' },
+      { id: 'w1', corners: ok4(), layer: 'l_back' },
+      { id: 'z', corners: ok4(), layer: 'l_nope' },
+    ],
+  });
+  assert.equal(b.layers.length, 3);
+  assert.notEqual(b.layers[2].id, 'l_back');
+  assert.equal(b.layers[1].visible, false);
+  assert.equal(b.layers[1].scene, null);
+  assert.equal(b.surfaces.find((x) => x.id === 'z').layer, 'l_back');
+  // 쌓는 순서: 아래 레이어 먼저 (목록 순서와 상관없이), 레이어마다 면 번호(i)는 0부터
+  const { computeLayout } = await import('../public/js/renderer.js');
+  const L = computeLayout(b, 1000, 1000);
+  assert.deepEqual(L.list.map((x) => x.id), ['w1', 'z', 'f1']);
+  assert.deepEqual(L.layers.map((g) => g.list.map((x) => x.id)), [['w1', 'z'], ['f1'], []]);
+  assert.deepEqual(L.layers.map((g) => g.n), [2, 1, 0]);
+  assert.equal(L.list.find((x) => x.id === 'f1').i, 0);
+  assert.equal(L.n, 3);
+  // 레이어를 고정 장면으로
+  const c = normalizeState({ layers: [{ id: 'l_x', scene: 'c_a', since: 5 }], scenes: [{ id: 'c_a', effect: 'grid' }] });
+  assert.equal(c.layers[0].scene, 'c_a');
+  assert.equal(c.layers[0].since, 5);
+});
+
+await test('풍선 쇼: 풍선별 캐릭터 지정 (params.chars)', async () => {
+  const { default: balloon } = await import('../public/js/effects/balloon.js');
+  assert.equal(balloon.perSurface.key, 'chars');
+  assert.ok(balloon.perSurface.filter({ shape: 'ellipse' }) && !balloon.perSurface.filter({}));
+  // 그리기 호출을 세는 가짜 컨텍스트
+  const run = (chars, t = 15) => {
+    let fills = 0, calls = 0;
+    const grad = { addColorStop() {} };
+    const ctx = new Proxy({}, {
+      get: (_, k) => (k === 'createRadialGradient' || k === 'createLinearGradient' ? () => grad
+        : (...a) => { calls++; if (k === 'fill' || k === 'fillRect') fills++; }),
+      set: () => true,
+    });
+    balloon.draw({ ctx, w: 200, h: 200, t, dur: 23, params: { chars }, palette: ['#fff'], i: 4, n: 9, surface: { id: 'b', shape: 'ellipse' } });
+    return { fills, calls };
+  };
+  const auto = run({}), eye = run({ b: 'eye' }), face = run({ b: 'face' }), off = run({ b: 'off' }), grid = run({ b: 'grid' }), bad = run({ b: 'nope' });
+  assert.equal(off.calls, 0, '꺼짐은 아무것도 안 그림');
+  assert.deepEqual(auto, eye, '5번째 풍선의 자동 = 눈알');
+  assert.deepEqual(bad, auto, '모르는 값은 자동');
+  assert.notDeepEqual(face, eye, '다른 캐릭터는 다른 그림');
+  assert.deepEqual(grid, run({ b: 'grid' }, 6), '격자 그대로: 바뀌는 때가 지나도 격자');
+});
+
 // ── 효과 테스트 (EFFECTS 담당이 test/effects.mjs 를 추가) ──
 const effPath = path.join(here, 'effects.mjs');
 if (existsSync(effPath)) {

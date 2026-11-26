@@ -19,12 +19,15 @@ import eq from './eq.js';
 import relay from './relay.js';
 import handoff from './handoff.js';
 import eyes from './eyes.js';
+import balloon from './balloon.js';
+import deepsea from './deepsea.js';
+import catwitch from './catwitch.js';
 import media from './media.js';
 import { readParams } from './_shared.js';
 
 export const EFFECTS = [solid, grid, sequence, outline, light, stripes, tunnel, sweep, fill, wave,
   circuit, rain, glitch, hollow, lissajous, warp, eq,
-  relay, handoff, eyes, media];
+  relay, handoff, eyes, balloon, deepsea, catwitch, media];
 
 export const EFFECT_MAP = Object.fromEntries(EFFECTS.map((e) => [e.id, e]));
 

@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>전시 벽 구도 시안</title>
+<style>
+  :root { --bg:#0b0d10; --panel:#14181d; --line:#262c34; --text:#e8ecf1; --dim:#98a2ae; --acc:#ffb020; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.55 -apple-system,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",system-ui,sans-serif; }
+  header { position:sticky; top:0; z-index:5; background:rgba(11,13,16,.94); backdrop-filter:blur(6px); border-bottom:1px solid var(--line); padding:12px 20px; display:flex; flex-wrap:wrap; gap:10px 18px; align-items:center; }
+  h1 { font-size:17px; margin:0; }
+  .seg { display:inline-flex; border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+  .seg button { background:none; border:0; color:var(--dim); padding:6px 12px; font:inherit; cursor:pointer; }
+  .seg button + button { border-left:1px solid var(--line); }
+  .seg button.on { background:var(--acc); color:#111; font-weight:700; }
+  label.chk { color:var(--dim); display:inline-flex; gap:6px; align-items:center; cursor:pointer; }
+  .hint { color:var(--dim); font-size:12.5px; }
+  main { padding:18px 20px 60px; max-width:1500px; margin:0 auto; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(520px,1fr)); gap:18px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; overflow:hidden; }
+  .card svg { display:block; width:100%; height:auto; background:#000; cursor:zoom-in; }
+  .card.big { grid-column:1/-1; }
+  .card.big svg { cursor:zoom-out; }
+  .body { padding:12px 16px 16px; }
+  .body h2 { font-size:16px; margin:0 0 2px; }
+  .body h2 small { font-weight:400; color:var(--dim); font-size:12.5px; margin-left:8px; }
+  .body p { margin:6px 0; color:#cfd6de; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0; }
+  .chip { font-size:11.5px; padding:2px 9px; border-radius:10px; background:#1f262e; color:var(--dim); }
+  .chip.on { background:rgba(255,176,32,.16); color:var(--acc); font-weight:700; }
+  .pc { display:grid; grid-template-columns:1fr 1fr; gap:10px; font-size:13px; }
+  .pc b { display:block; font-size:12px; color:var(--dim); margin-bottom:2px; }
+  .pc ul { margin:0; padding-left:16px; }
+  section.imgs { margin:26px 0 0; }
+  section.imgs h2 { font-size:15px; }
+  .shots { display:grid; grid-template-columns:repeat(auto-fit,minmax(360px,1fr)); gap:14px; }
+  .shots figure { margin:0; background:var(--panel); border:1px solid var(--line); border-radius:12px; overflow:hidden; }
+  .shots img { display:block; width:100%; }
+  .shots figcaption { padding:8px 12px; color:var(--dim); font-size:12.5px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>전시 벽 구도 시안</h1>
+  <div class="seg" id="theme">
+    <button data-v="plain">물체만 (투사 전)</button>
+    <button data-v="halloween">할로윈</button>
+    <button data-v="winter" class="on">겨울</button>
+  </div>
+  <label class="chk"><input type="checkbox" id="guides" checked> 기준선·사람 크기</label>
+  <span class="hint">검은 벽 가로 5m × 세로 2.8m 가정 · 그림을 누르면 크게 보기</span>
+</header>
+<main>
+  <div class="grid" id="grid"></div>
+  <section class="imgs" id="imgs" hidden>
+    <h2>분위기 그림 (제미나이 생성 — 실제 배치와 다를 수 있는 참고용)</h2>
+    <div class="shots" id="shots"></div>
+  </section>
+</main>
+<script>
+// ───────── 구도 데이터 (좌표: 1600×900, 바닥 y=860) ─────────
+// s: 구 [x, y, 반지름]   b: 상자 [x, y(윗변), 너비, 높이, 깊이, 집 모양?]   path: 연출이 흐르는 길(점선)
+const LAYOUTS = [
+  { id:'tree', name:'A. 트리형', sub:'아래는 선물 상자, 위로 갈수록 구',
+    use:['big','real'],
+    desc:'멀리서 보면 큰 트리 한 그루, 가까이 가면 구마다 다른 캐릭터. 한눈에 겨울로 읽혀요.',
+    pro:['사진이 잘 나와요 (한 덩어리 실루엣)','아래→위로 차례로 켜지는 연출이 자연스러워요'],
+    con:['할로윈 주제에는 모양이 안 맞아요','구가 겹쳐서 매핑할 때 겹침 순서를 맞춰야 해요'],
+    s:[[800,110,58],[738,222,60],[866,224,60],[672,340,62],[800,336,66],[930,342,62],[606,462,64],[736,458,66],[866,460,66],[996,464,64],[540,590,62],[1062,592,62]],
+    b:[[742,540,120,150,50],[560,700,190,160,60],[770,720,170,140,55],[960,690,180,170,60],[690,640,110,80,40]] },
+  { id:'bouquet', name:'B. 꽃다발형', sub:'구 무더기 + 화분 상자 (지금 만든 풍선 쇼)',
+    use:['real','split'],
+    desc:'구가 빽빽하게 모여 서로 가려요. 무더기 전체가 하나의 생물처럼 보이고, 아래로 줄기가 흘러요.',
+    pro:['지금 만든 풍선 쇼를 그대로 쓸 수 있어요','작은 벽에서도 밀도가 높아 보여요'],
+    con:['벽의 넓이를 다 쓰지 못해요 (가운데만 채움)','멀리서 보면 덩어리 하나로만 보여요'],
+    s:[[790,150,78],[660,250,58],[900,262,56],[548,300,92],[1040,222,88],[770,278,88],[990,402,76],[705,528,76],[905,548,76],[672,424,80],[838,408,80]],
+    b:[[640,650,150,210,55],[800,690,170,170,60],[985,720,130,140,45]],
+    path:[[800,600],[795,700],[805,860]] },
+  { id:'flow', name:'C. 흐름형', sub:'벽을 가로지르는 물결 — 물체에서 물체로 건너다님',
+    use:['big','split','real'],
+    desc:'구와 상자를 벽 전체에 물결 모양으로 흩어 놓아요. 빛이 왼쪽에서 오른쪽으로 건너뛰며 하나씩 깨워요.',
+    pro:['벽 전체를 써서 가장 커 보여요','“따로 → 하나로” 연출이 가장 잘 살아요','관객 시선이 벽을 따라 움직여요'],
+    con:['물체 사이 간격이 넓어 프로젝터 한 대로는 밝기가 약해질 수 있어요','설치할 때 위치 잡기가 가장 까다로워요'],
+    s:[[150,640,70],[330,500,54],[470,330,82],[690,250,56],[880,360,90],[1060,520,58],[1210,400,76],[1390,250,62],[1480,470,48],[260,270,44]],
+    b:[[560,560,150,300,55],[1000,690,190,170,60],[1290,620,130,240,50],[60,760,150,100,45]],
+    path:[[150,640],[330,500],[470,330],[690,250],[880,360],[1060,520],[1210,400],[1390,250]] },
+  { id:'village', name:'D. 마을형', sub:'상자는 집, 구는 달·눈·풍선',
+    use:['split','real'],
+    desc:'상자들이 바닥을 따라 늘어선 집이 되고 창문마다 다른 일이 벌어져요. 구는 그 위 하늘에 떠요.',
+    pro:['“화면을 쪼갠다”는 장점이 가장 잘 보여요 (창문마다 다른 내용)','이야기를 넣기 좋아요 (산타가 집집이 들름)'],
+    con:['구가 조연이 돼요','상자 면이 많아 매핑할 면 수가 가장 많아요'],
+    s:[[1250,190,112],[300,180,56],[520,280,44],[760,150,64],[980,300,46],[160,360,40],[1460,380,52],[640,400,36]],
+    b:[[80,640,170,220,55,1],[290,560,190,300,60,1],[520,690,150,170,50,1],[700,600,200,260,60,1],[940,700,160,160,50,1],[1130,580,180,280,60,1],[1350,670,170,190,55,1]] },
+  { id:'giant', name:'E. 큰 구 하나', sub:'가운데 지름 1.4m 구 + 둘레의 작은 구',
+    use:['big','real'],
+    desc:'커다란 구 하나가 주인공이에요. 작은 구들이 둘레를 돌듯 놓이고, 상자는 받침대가 돼요.',
+    pro:['한 방의 임팩트 (거대한 눈알 · 스노우글로브)','큰 구에는 세밀한 그림을 넣을 수 있어요'],
+    con:['큰 구를 구하거나 만들어야 해요 (애드벌룬·짐볼로는 부족)','구가 크면 가장자리가 어두워져요'],
+    s:[[800,400,225],[420,240,60],[340,470,48],[450,650,56],[1180,230,56],[1270,460,62],[1150,660,50],[620,110,40],[990,100,44]],
+    b:[[690,640,220,220,70],[200,740,150,120,45],[1330,720,170,140,50]] },
+  { id:'gate', name:'F. 문(아치)형', sub:'양쪽 상자 기둥 + 위를 잇는 구 — 가운데는 사진 자리',
+    use:['big','real','split'],
+    desc:'상자를 양쪽 기둥으로 쌓고 구로 위를 이어요. 가운데가 비어서 관객이 그 앞에 서서 사진을 찍어요.',
+    pro:['관객이 작품 안에 들어온 사진이 나와요','가운데가 비어 사람 그림자가 물체에 덜 져요','기둥(상자)과 아치(구)가 번갈아 반응하는 연출'],
+    con:['가운데 벽이 비어 보일 수 있어요 (눈 내리는 점만 쏘는 식으로 보완)','높은 곳에 구를 달아야 해요'],
+    s:[[250,360,66],[335,235,62],[465,150,64],[615,100,60],[775,84,62],[935,100,60],[1085,150,64],[1215,235,62],[1300,360,66],[170,480,48],[1385,480,48]],
+    b:[[150,560,200,300,60],[190,440,130,120,45],[1210,560,200,300,60],[1260,440,130,120,45]] },
+];
+const USE = { big:'크기', real:'현실 물체와 연결', split:'화면 쪼개기' };
+
+// ───────── 그리기 ─────────
+let theme = 'winter', guides = true, uid = 0;
+const H = (s) => s; // 문자열 그대로
+const HAL = ['eye','face','ring','swirl','slime','liquid','peek'];
+const WIN = ['snowman','ornament','candy','rudolph','globe','ice','santa','ornament2'];
+
+function sphere(x, y, r, i) {
+  const id = 'c' + (uid++);
+  let inner = '';
+  if (theme === 'plain') {
+    inner = `<circle r="1" fill="url(#gPlain)"/>`;
+  } else if (theme === 'halloween') {
+    const k = HAL[i % HAL.length];
+    if (k === 'eye') inner = `<circle r="1" fill="url(#gEye)"/><ellipse cx="-.45" cy=".3" rx=".3" ry=".38" fill="#48225c" transform="rotate(-25 -.45 .3)"/><circle cx="-.5" cy=".2" r=".04" fill="#fff"/><path d="M.2-.8Q.8-.4 .85.3M.35-.75Q.9-.3 .9.2" stroke="#f0507a" stroke-width=".03" fill="none"/>`;
+    else if (k === 'face' || k === 'peek') inner = `<circle r="1" fill="${k === 'face' ? '#ff26d6' : '#ff8c1e'}"/><ellipse cx="-.3" cy="-.15" rx=".25" ry=".33" fill="#fff" stroke="#46148c" stroke-width=".04"/><ellipse cx=".33" cy="-.1" rx=".27" ry=".35" fill="#fff" stroke="#46148c" stroke-width=".04"/><circle cx="-.24" cy="-.05" r=".14" fill="#46148c"/><circle cx=".4" cy="0" r=".15" fill="#46148c"/><path d="M-.12.52l.08-.08.08.08.08-.08" stroke="#46148c" stroke-width=".04" fill="none"/>`;
+    else if (k === 'ring') inner = `<circle r="1" fill="#0a040e"/><path d="M-1 .5Q-.4.2 .1.55T1 .45V1H-1Z" fill="#ff26d6"/><circle cx="-.1" cy="-.2" r=".62" fill="none" stroke="#7ce834" stroke-width=".2"/><circle cx="-.1" cy="-.2" r=".28" fill="none" stroke="#ff00aa" stroke-width=".11"/>`;
+    else if (k === 'swirl') inner = ['#ff26d6','#346eff','#7ce834','#ffe228','#ff8c1e','#28dcff','#ff00aa'].map((c, n) => `<circle cx=".1" cy=".1" r="${1.15 - n * 0.16}" fill="${c}"/>`).join('');
+    else if (k === 'slime') inner = `<circle r="1" fill="#0e1a08"/><path d="M-1-1H1V-.1Q.85.5 .7-.1Q.55.75 .4-.1Q.2.3 .05-.1Q-.15.85-.3-.1Q-.5.35-.65-.1Q-.85.6-1-.1Z" fill="#7ce834"/>`;
+    else inner = `<circle r="1" fill="#3a084e"/><path d="M-1-.25l.2.06.2-.1.25.1.2-.12.3.1.25-.08.2.1.2-.06V1H-1Z" fill="#ff26d6"/><circle cx="-.3" cy=".3" r=".1" fill="#ffb0f0"/><circle cx=".3" cy=".55" r=".13" fill="#ffb0f0"/>`;
+  } else {
+    const k = WIN[i % WIN.length];
+    if (k === 'snowman') inner = `<circle r="1" fill="url(#gSnow)"/><circle cx="-.32" cy="-.2" r=".1" fill="#1b1b22"/><circle cx=".28" cy="-.2" r=".1" fill="#1b1b22"/><path d="M-.02 0L.55.12-.02.22Z" fill="#ff8a1e"/><path d="M-.4.5q.4.25.8 0" stroke="#1b1b22" stroke-width=".06" stroke-dasharray=".06 .09" fill="none" stroke-linecap="round"/><circle cx="-.62" cy=".12" r=".14" fill="#ff9db8" opacity=".6"/><circle cx=".62" cy=".12" r=".14" fill="#ff9db8" opacity=".6"/>`;
+    else if (k === 'ornament' || k === 'ornament2') { const c = k === 'ornament' ? '#e0162b' : '#0f9d58'; inner = `<circle r="1" fill="${c}"/><path d="M-1-.18Q0 .12 1-.18V.22Q0 .52-1 .22Z" fill="#ffd34d"/><path d="M-.9.02l.2.12.2-.12.2.14.2-.14.2.14.2-.14.2.12.2-.12" stroke="${c}" stroke-width=".05" fill="none"/><ellipse cx="-.35" cy="-.5" rx=".2" ry=".12" fill="#fff" opacity=".45" transform="rotate(-30 -.35 -.5)"/>`; }
+    else if (k === 'candy') inner = `<circle r="1" fill="#fff"/>` + [0,1,2,3,4,5].map((n) => `<path d="M0 0Q.6-.4 1.4-.2L1.3.35Q.6 0 0 0Z" fill="#e0162b" transform="rotate(${n * 60})"/>`).join('') + `<circle r=".12" fill="#fff"/>`;
+    else if (k === 'rudolph') inner = `<circle r="1" fill="#9a5a2c"/><ellipse cy=".35" rx=".6" ry=".45" fill="#c98a55"/><circle cx="-.3" cy="-.2" r=".17" fill="#fff"/><circle cx=".3" cy="-.2" r=".17" fill="#fff"/><circle cx="-.27" cy="-.17" r=".09" fill="#1b1b22"/><circle cx=".33" cy="-.17" r=".09" fill="#1b1b22"/><circle cy=".2" r=".24" fill="#ff1f3d"/><circle cx="-.07" cy=".13" r=".07" fill="#fff" opacity=".7"/><path d="M-.5-.7l-.2-.3M-.55-.8l-.25.02M.5-.7l.2-.3M.55-.8l.25.02" stroke="#5a3418" stroke-width=".09" stroke-linecap="round"/>`;
+    else if (k === 'globe') inner = `<circle r="1" fill="url(#gNight)"/><path d="M-1 .45Q-.4.25 .1.45T1 .4V1H-1Z" fill="#fff"/><path d="M0-.45L.32.1H.14L.42.5H-.42L-.14.1H-.32Z" fill="#0f9d58"/><path d="M0-.55l.05.1.1.02-.08.07.02.1L0-.2l-.09.06.02-.1-.08-.07.1-.02Z" fill="#ffd34d" transform="translate(0 -.02)"/>` + [[-.6,-.5],[.5,-.6],[-.3,-.75],[.7,-.1],[-.7,.05],[.25,-.3],[-.5,.2]].map(([a, b]) => `<circle cx="${a}" cy="${b}" r=".045" fill="#fff"/>`).join('');
+    else if (k === 'ice') inner = `<circle r="1" fill="url(#gIce)"/>` + [0,60,120].map((a) => `<path d="M-.7 0H.7M-.5-.15l.15.15-.15.15M.5-.15l-.15.15.15.15" stroke="#fff" stroke-width=".07" stroke-linecap="round" fill="none" transform="rotate(${a})"/>`).join('');
+    else inner = `<circle r="1" fill="#ffd9c2"/><path d="M-1-1H1V-.3Q0-.55-1-.3Z" fill="#e0162b"/><path d="M-1-.38Q0-.62 1-.38V-.16Q0-.4-1-.16Z" fill="#fff"/><path d="M-1 .15Q-.5.05 0 .3T1 .15V1H-1Z" fill="#fff"/><circle cx="-.3" cy="0" r=".08" fill="#1b1b22"/><circle cx=".3" cy="0" r=".08" fill="#1b1b22"/><circle cy=".2" r=".13" fill="#ff7a8a"/>`;
+  }
+  const glow = theme === 'plain' ? '' : ' filter="url(#glow)"';
+  return `<g transform="translate(${x} ${y}) scale(${r})"${glow}><clipPath id="${id}"><circle r="1"/></clipPath><g clip-path="url(#${id})">${inner}<circle r="1" fill="url(#gRim)"/></g></g>`;
+}
+
+function box(x, y, w, h, d, house, i) {
+  // 비스듬히 본 상자: 정면 + 윗면 + 오른쪽 옆면
+  const dx = d * 0.8, dy = d * 0.55;
+  const front = `${x},${y} ${x + w},${y} ${x + w},${y + h} ${x},${y + h}`;
+  const top = `${x},${y} ${x + dx},${y - dy} ${x + w + dx},${y - dy} ${x + w},${y}`;
+  const side = `${x + w},${y} ${x + w + dx},${y - dy} ${x + w + dx},${y + h - dy} ${x + w},${y + h}`;
+  let cf = '#d9dde3', ct = '#f1f3f6', cs = '#b3b9c2', deco = '';
+  if (theme === 'halloween') {
+    cf = '#0c0a02'; ct = '#1a1604'; cs = '#070601';
+    const n = Math.max(2, Math.round(w / 34)), m = Math.max(2, Math.round(h / 34));
+    let g = '';
+    for (let a = 0; a <= n; a++) g += `M${x + (w * a) / n} ${y}V${y + h}`;
+    for (let b = 0; b <= m; b++) g += `M${x} ${y + (h * b) / m}H${x + w}`;
+    deco = `<path d="${g}" stroke="#f6ea45" stroke-width="2.2" fill="none"/><polygon points="${top}" fill="none" stroke="#f6ea45" stroke-width="2.2"/><polygon points="${side}" fill="none" stroke="#f6ea45" stroke-width="2.2"/>`;
+    if (house) deco += `<rect x="${x + w * 0.3}" y="${y + h * 0.25}" width="${w * 0.4}" height="${Math.min(h * 0.3, w * 0.45)}" fill="#ff26d6"/>`;
+  } else if (theme === 'winter') {
+    if (house) {
+      const c = ['#27407a', '#3a2a6e', '#1f5a6a'][i % 3];
+      cf = c; ct = '#ffffff'; cs = '#16264a';
+      const cols = Math.max(1, Math.round(w / 75)), rows = Math.max(1, Math.round(h / 95));
+      for (let a = 0; a < cols; a++) for (let b = 0; b < rows; b++) {
+        const wx = x + (w * (a + 0.5)) / cols - 18, wy = y + 34 + (h - 50) * (b / rows);
+        const lit = (a + b + i) % 3 !== 0;
+        deco += `<rect x="${wx}" y="${wy}" width="36" height="42" rx="3" fill="${lit ? '#ffd34d' : '#0c1630'}"/><path d="M${wx + 18} ${wy}v42M${wx} ${wy + 21}h36" stroke="${c}" stroke-width="3"/>`;
+      }
+      deco += `<path d="M${x} ${y}h${w}v10q-${w * 0.12} 14-${w * 0.25} 2t-${w * 0.25} 4-${w * 0.25}-3-${w * 0.25} 2Z" fill="#fff"/>`;
+    } else {
+      const c = ['#e0162b', '#0f9d58', '#ffd34d', '#1e63d6'][i % 4], rb = c === '#ffd34d' ? '#e0162b' : '#ffd34d';
+      cf = c; ct = c; cs = c;
+      deco = `<polygon points="${top}" fill="#fff" opacity=".18"/><polygon points="${side}" fill="#000" opacity=".3"/>`
+        + `<rect x="${x + w / 2 - w * 0.07}" y="${y}" width="${w * 0.14}" height="${h}" fill="${rb}"/><rect x="${x}" y="${y + h / 2 - 9}" width="${w}" height="18" fill="${rb}"/>`
+        + `<path d="M${x + w / 2} ${y}q-${w * 0.25}-${w * 0.2}-${w * 0.3}-${w * 0.04}t${w * 0.3} ${w * 0.04}q${w * 0.25}-${w * 0.2} ${w * 0.3}-${w * 0.04}t-${w * 0.3} ${w * 0.04}" fill="${rb}"/>`;
+    }
+  }
+  const glow = theme === 'plain' ? '' : ' filter="url(#glow)"';
+  return `<g${glow}><polygon points="${top}" fill="${ct}"/><polygon points="${side}" fill="${cs}"/><polygon points="${front}" fill="${cf}"/>${deco}</g>`;
+}
+
+function person(x) {
+  // 키 1.7m 사람 (벽 높이 2.8m = 900px → 546px)
+  const h = 546, y = 860 - h;
+  return `<g opacity=".5" fill="#39424e"><circle cx="${x}" cy="${y + 38}" r="34"/><path d="M${x - 52} ${y + 96}q52-40 104 0l12 190h-30l-6 230h-56l-6-230h-30Z"/></g><text x="${x}" y="${y - 8}" fill="#5a6672" font-size="20" text-anchor="middle">1.7m</text>`;
+}
+
+function draw(L) {
+  uid = 0;
+  let out = `<svg viewBox="0 0 1600 900" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <radialGradient id="gPlain" cx=".35" cy=".3" r=".9"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#9aa3ae"/></radialGradient>
+    <radialGradient id="gEye" cx=".55" cy=".3" r=".9"><stop offset="0" stop-color="#fff"/><stop offset=".75" stop-color="#ffeef9"/><stop offset="1" stop-color="#ff96e4"/></radialGradient>
+    <radialGradient id="gSnow" cx=".4" cy=".3" r=".9"><stop offset="0" stop-color="#fff"/><stop offset=".8" stop-color="#eaf4ff"/><stop offset="1" stop-color="#a9cdf5"/></radialGradient>
+    <radialGradient id="gIce" cx=".4" cy=".3" r=".9"><stop offset="0" stop-color="#bfe6ff"/><stop offset="1" stop-color="#1e63d6"/></radialGradient>
+    <linearGradient id="gNight" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0d1b4a"/><stop offset="1" stop-color="#3b62c4"/></linearGradient>
+    <radialGradient id="gRim" cx=".5" cy=".5" r=".5"><stop offset=".72" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".35"/></radialGradient>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="14" result="b"/><feColorMatrix in="b" values="1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 .55 0"/><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  </defs>
+  <rect width="1600" height="900" fill="#000"/>`;
+  if (guides) {
+    out += `<path d="M0 860H1600" stroke="#2a313a" stroke-width="2"/><rect x="2" y="2" width="1596" height="896" fill="none" stroke="#2a313a" stroke-width="2" stroke-dasharray="10 8"/>`;
+    out += `<text x="14" y="28" fill="#5a6672" font-size="20">벽 5m × 2.8m · 점선 = 프로젝터 한 대(16:9)가 덮는 범위</text>`;
+    out += person(L.id === 'gate' ? 800 : 1540);
+  }
+  // 뒤에 있는 것부터: 상자 → 구 (구가 상자 앞에 오는 배치가 대부분)
+  L.b.forEach((b, i) => { out += box(b[0], b[1], b[2], b[3], b[4], b[5], i); });
+  if (L.path && guides) {
+    out += `<path d="M${L.path.map((p) => p.join(' ')).join('L')}" fill="none" stroke="${theme === 'halloween' ? '#7ce834' : '#ffd34d'}" stroke-width="5" stroke-dasharray="4 16" stroke-linecap="round" opacity=".8"/>`;
+  }
+  L.s.forEach((s, i) => { out += sphere(s[0], s[1], s[2], i); });
+  return out + '</svg>';
+}
+
+function render() {
+  const grid = document.getElementById('grid');
+  const big = grid.querySelector('.card.big')?.dataset.id;
+  grid.innerHTML = LAYOUTS.map((L) => `
+    <article class="card${big === L.id ? ' big' : ''}" data-id="${L.id}">
+      ${draw(L)}
+      <div class="body">
+        <h2>${L.name}<small>${L.sub} · 구 ${L.s.length}개 · 상자 ${L.b.length}개</small></h2>
+        <div class="chips">${Object.entries(USE).map(([k, v]) => `<span class="chip${L.use.includes(k) ? ' on' : ''}">${v}</span>`).join('')}</div>
+        <p>${L.desc}</p>
+        <div class="pc"><div><b>좋은 점</b><ul>${L.pro.map((x) => `<li>${x}</li>`).join('')}</ul></div><div><b>주의할 점</b><ul>${L.con.map((x) => `<li>${x}</li>`).join('')}</ul></div></div>
+      </div>
+    </article>`).join('');
+  grid.querySelectorAll('.card svg').forEach((svg) => svg.addEventListener('click', () => {
+    const c = svg.closest('.card'), was = c.classList.contains('big');
+    grid.querySelectorAll('.card.big').forEach((x) => x.classList.remove('big'));
+    if (!was) { c.classList.add('big'); c.scrollIntoView({ block: 'start', behavior: 'smooth' }); }
+  }));
+}
+document.getElementById('theme').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  theme = b.dataset.v;
+  document.querySelectorAll('#theme button').forEach((x) => x.classList.toggle('on', x === b));
+  render();
+});
+document.getElementById('guides').addEventListener('change', (e) => { guides = e.target.checked; render(); });
+const q = new URLSearchParams(location.search);
+if (q.get('theme')) { theme = q.get('theme'); document.querySelectorAll('#theme button').forEach((x) => x.classList.toggle('on', x.dataset.v === theme)); }
+render();
+
+// 제미나이로 만든 분위기 그림 (있는 것만 보여 줌)
+const SHOTS = [['winter_tree', '겨울 · 트리형 (A)'], ['halloween_bouquet', '할로윈 · 꽃다발형 (B)'], ['winter_village', '겨울 · 마을형 (D)']];
+for (const [name, cap] of SHOTS) {
+  const img = new Image();
+  img.onload = () => {
+    const f = document.createElement('figure');
+    const c = document.createElement('figcaption');
+    c.textContent = cap;
+    f.append(img, c);
+    document.getElementById('shots').append(f);
+    document.getElementById('imgs').hidden = false;
+  };
+  img.src = `_sian/${name}.png`;
+}
+</script>
+</body>
+</html>

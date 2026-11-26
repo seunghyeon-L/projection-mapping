@@ -1,11 +1,13 @@
 // renderer.js — 상태를 받아 면(surface)마다 캔버스를 원근 변형(matrix3d)해 그린다.
-// 레이어(아래→위): canvas.global(전역 효과) · div.surfaces(면 캔버스들) · div.dim(밝기/블랙아웃) · (editor svg)
+// 층(아래→위): div.stack(레이어마다 div.layer = canvas.global + div.surfaces) · div.dim(밝기/블랙아웃) · (editor svg)
+// 레이어(state.layers)마다 따로 장면을 재생한다: 재생 목록을 따르거나, 장면 하나를 고정.
+// 위 레이어의 면은 늘 아래 레이어를 가린다 — 장면이 없어 검게 쉬는 동안에도(풍선 뒤 벽에 빛이 새지 않게).
 // 어떤 효과가 오류를 내도 루프는 절대 멈추지 않는다.
 
 import { currentScene, sceneDuration } from './playback.js';
-import { matrix3dFor, solveHomography, applyH, quadArea, surfaceFrame, surfaceValid } from './homography.js';
+import { matrix3dFor, solveHomography, applyH, quadArea, surfaceFrame, surfaceValid, unitCircle, ELLIPSE_STEPS } from './homography.js';
 import { mediaCache } from './media.js';
-import { FACE_LABELS } from './state.js';
+import { FACE_LABELS, baseLayer } from './state.js';
 
 // ── 효과/팔레트 모듈은 동적으로 불러온다: 효과 파일 하나가 깨져도 출력 화면(테스트 패턴·편집)은 살아 있게.
 // LIBS 는 불러오기 전엔 안전한 대체값. describeScene() 이 기본으로 이걸 쓴다.
@@ -98,36 +100,61 @@ function makeCanvas(cls) {
 // 켜진 면들의 배치: px 좌표, 그릴 수 있는지(볼록·넓이), 단위 정사각형→면 호모그래피, 박스 순위, 전체 범위.
 // cw, ch = 출력 공간(컨테이너) 크기 px.
 export function computeLayout(st, cw, ch) {
-  const list = [];
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  const layers = Array.isArray(st.layers) && st.layers.length ? st.layers : [baseLayer()];
+  const lIndex = new Map(layers.map((l, i) => [l.id, i]));
+  const all = [];
   st.surfaces.forEach((s, idx) => {
     if (!s.enabled) return;
-    // poly = 실제 면 모양(꼭짓점 3~16개), corners = 효과를 그리는 사각 틀 (사각형이면 poly 그대로)
-    const poly = s.corners;
-    const corners = surfaceFrame(poly);
-    const px = corners.map(([x, y]) => [x * cw, y * ch]);
-    const polyPx = poly.map(([x, y]) => [x * cw, y * ch]);
-    const valid = cw > 0 && ch > 0 && surfaceValid(polyPx) && Math.abs(quadArea(px)) > 4;
+    // poly = 실제 면 모양(꼭짓점 3~16개, 원이면 타원 둘레 점), corners = 효과를 그리는 사각 틀 (사각형이면 poly 그대로)
+    const ellipse = s.shape === 'ellipse' && s.corners.length === 4;
+    const corners = surfaceFrame(s.corners);
     const H = solveHomography(UNIT_SQ, corners);
-    const center = [poly.reduce((a, p) => a + p[0], 0) / poly.length, poly.reduce((a, p) => a + p[1], 0) / poly.length];
+    const poly = ellipse && H ? CIRCLE.map((p) => applyH(H, p)) : s.corners;
+    const px = corners.map(([x, y]) => [x * cw, y * ch]);
+    const polyPx = (ellipse ? corners : poly).map(([x, y]) => [x * cw, y * ch]);
+    const valid = cw > 0 && ch > 0 && surfaceValid(polyPx) && Math.abs(quadArea(px)) > 4;
+    const center = ellipse && H ? applyH(H, [0.5, 0.5])
+      : [poly.reduce((a, p) => a + p[0], 0) / poly.length, poly.reduce((a, p) => a + p[1], 0) / poly.length];
     // 틀 안에서의 모양 (0..1) — 사각형이 아니면 이 모양으로 캔버스를 잘라 낸다
     let shape = null;
-    if (poly.length !== 4) {
+    if (ellipse) shape = CIRCLE;
+    else if (poly.length !== 4) {
       const fw = corners[1][0] - corners[0][0], fh = corners[3][1] - corners[0][1];
       shape = poly.map(([x, y]) => [fw > 1e-9 ? (x - corners[0][0]) / fw : 0.5, fh > 1e-9 ? (y - corners[0][1]) / fh : 0.5]);
     }
-    for (const [x, y] of poly) {
-      if (x < minX) minX = x; if (x > maxX) maxX = x;
-      if (y < minY) minY = y; if (y > maxY) maxY = y;
-    }
-    list.push({
-      s, idx, i: list.length, id: s.id, corners, px, poly, shape, valid, center,
-      box: s.box, face: s.face, boxIndex: 0,
+    const li = lIndex.has(s.layer) ? lIndex.get(s.layer) : 0;
+    all.push({
+      s, idx, i: 0, id: s.id, corners, px, poly, shape, ellipse, valid, center,
+      box: s.box, face: s.face, boxIndex: 0, layer: layers[li].id, li,
       uvToOut: H ? (u, v) => applyH(H, [u, v]) : () => [center[0], center[1]],
       entry: null,
     });
   });
+  // 레이어 순서(아래→위), 같은 레이어 안에서는 목록 순서 — 이 순서대로 쌓여 뒤쪽이 위에 그려진다
+  all.sort((a, b) => a.li - b.li || a.idx - b.idx);
+  const groups = layers.map((layer) => {
+    const g = layoutGroup(all.filter((ls) => ls.layer === layer.id), cw, ch);
+    g.layer = layer;
+    return g;
+  });
+  const whole = layoutGroup(all, cw, ch, false);
+  whole.layers = groups;
+  return whole;
+}
 
+const CIRCLE = unitCircle(ELLIPSE_STEPS);
+
+// 면 묶음 하나(레이어 하나 또는 전체)의 배치 정보: 번호(i)·박스 순위·띠·범위.
+// own = false 면 면 정보(i, boxIndex, strip)는 건드리지 않고 목록·범위만 (레이어 묶음이 이미 정함).
+function layoutGroup(list, cw, ch, own = true) {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const ls of list) {
+    for (const [x, y] of ls.poly) {
+      if (x < minX) minX = x; if (x > maxX) maxX = x;
+      if (y < minY) minY = y; if (y > maxY) maxY = y;
+    }
+  }
+  if (own) list.forEach((ls, i) => { ls.i = i; });
   // 박스 순위: 박스에서 화면상 가장 낮은 면 중심 y 내림차순, 같으면 x 오름차순 (바닥 상자 먼저)
   const boxes = new Map();
   for (const ls of list) {
@@ -138,7 +165,7 @@ export function computeLayout(st, cw, ch) {
   }
   const order = [...boxes.values()].sort((a, b) => (b.maxY - a.maxY) || (a.sx / a.n - b.sx / b.n) || (a.box - b.box));
   const rank = new Map(order.map((b, i) => [b.box, i]));
-  for (const ls of list) ls.boxIndex = rank.get(ls.box);
+  if (own) for (const ls of list) ls.boxIndex = rank.get(ls.box);
 
   // 같은 박스 번호의 면들을 "펼친 한 화면"으로 보는 띠 정보 (media 의 '박스별로 펼치기'가 씀).
   // 면 중심이 가로로 더 퍼져 있으면 왼→오른쪽으로, 아니면 위→아래로 이어 붙인다.
@@ -146,7 +173,7 @@ export function computeLayout(st, cw, ch) {
   const elen = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   const groups = new Map();
   for (const ls of list) { const g = groups.get(ls.box) || []; g.push(ls); groups.set(ls.box, g); }
-  for (const g of groups.values()) {
+  if (own) for (const g of groups.values()) {
     const cxs = g.map((ls) => ls.center[0] * cw), cys = g.map((ls) => ls.center[1] * ch);
     const dir = Math.max(...cxs) - Math.min(...cxs) >= Math.max(...cys) - Math.min(...cys) ? 'h' : 'v';
     g.sort((a, b) => (dir === 'h' ? a.center[0] - b.center[0] : a.center[1] - b.center[1]));
@@ -304,22 +331,16 @@ export class Renderer {
     if (getComputedStyle(container).position === 'static') container.style.position = 'relative';
     container.style.backgroundColor = '#000';
 
-    // 전역 캔버스
-    this.gCanvas = makeCanvas('global');
-    Object.assign(this.gCanvas.style, {
-      position: 'absolute', left: '0', top: '0', width: '100%', height: '100%', zIndex: '1', display: 'block', pointerEvents: 'none',
-    });
-    this.gCtx = this.gCanvas.getContext('2d');
-    this.gBlank = false;
-    this.gTestKey = '';
     this.testOn = false;
 
-    // 면 캔버스 묶음
-    this.surfEl = document.createElement('div');
-    this.surfEl.className = 'surfaces';
-    Object.assign(this.surfEl.style, {
-      position: 'absolute', left: '0', top: '0', width: '100%', height: '100%', zIndex: '2', overflow: 'hidden', pointerEvents: 'none',
+    // 레이어 묶음: 레이어마다 deck(전역 캔버스 + 면 캔버스들)을 하나씩, 아래→위 순서로
+    this.stackEl = document.createElement('div');
+    this.stackEl.className = 'stack';
+    Object.assign(this.stackEl.style, {
+      position: 'absolute', left: '0', top: '0', width: '100%', height: '100%', zIndex: '1', overflow: 'hidden', pointerEvents: 'none',
     });
+    this.decks = [];          // 아래→위
+    this.deckMap = new Map(); // 레이어 id → deck
 
     // 밝기·블랙아웃 덮개
     this.dimEl = document.createElement('div');
@@ -328,7 +349,7 @@ export class Renderer {
       position: 'absolute', left: '0', top: '0', width: '100%', height: '100%', zIndex: '3', background: '#000', opacity: '0', pointerEvents: 'none',
     });
 
-    container.append(this.gCanvas, this.surfEl, this.dimEl);
+    container.append(this.stackEl, this.dimEl);
 
     this.entries = new Map(); // surface id → { canvas, ctx, w, h, tf, shown, scratch }
     this.layout = null;
@@ -336,14 +357,8 @@ export class Renderer {
     this.sizeDirty = true;
     this.cw = 0; this.ch = 0; this.dpr = 0;
 
-    // 지금 장면(cur)과 물러나는 장면들(fading). 각 물러나는 장면은 전환이 시작될 때 보이던 가중치 w0 에서
-    // 0 으로 줄고, 지금 장면 가중치 = 1 − (물러나는 것들의 합). 전환 도중 또 바뀌어도 어느 층도 툭 끊기지 않는다.
-    this.cur = { key: 'init', scene: null, start: 0, loop: false };
-    this.fading = [];
-    this.prev = null; // 가장 최근에 물러나기 시작한 층 (테스트·디버그용)
     this.black = store.get().global.blackout ? 1 : 0;
     this.dimVal = -1;
-    this.layerOp = { s: -1, g: -1 };
     this.errLogged = new Set();
     this.descCache = { params: new WeakMap(), rand: new Map() };
     this._onDescError = (key, err) => this._logOnce(key, err);
@@ -368,6 +383,40 @@ export class Renderer {
   }
 
   static get ready() { return libsReady; }
+
+  // 맨 아래 레이어 deck 의 것들 (레이어가 하나일 때 예전 구조와 같은 이름 — 테스트·디버그용)
+  get gCanvas() { return this.decks[0] ? this.decks[0].gCanvas : null; }
+  get surfEl() { return this.decks[0] ? this.decks[0].surfEl : null; }
+  get prev() { return this.decks[0] ? this.decks[0].prev : null; }
+  get cur() { return this.decks[0] ? this.decks[0].cur : null; }
+  get gTestKey() { return this.decks[0] ? this.decks[0].gTestKey : ''; }
+
+  // 레이어 하나의 그리기 층. 지금 장면(cur)과 물러나는 장면들(fading)을 레이어마다 따로 가진다.
+  // 각 물러나는 장면은 전환이 시작될 때 보이던 가중치 w0 에서 0 으로 줄고, 지금 장면 가중치 = 1 − (물러나는 것들의 합).
+  // 전환 도중 또 바뀌어도 어느 층도 툭 끊기지 않는다.
+  _makeDeck(id) {
+    const el = document.createElement('div');
+    el.className = 'layer';
+    // isolation: 레이어마다 따로 쌓임 맥락 — 안 그러면 모든 레이어의 면 묶음(z 2)이 위 레이어의 전역 캔버스(z 1)보다 위로 올라간다
+    Object.assign(el.style, { position: 'absolute', left: '0', top: '0', width: '100%', height: '100%', pointerEvents: 'none', isolation: 'isolate' });
+    el.dataset.layer = id;
+    const gCanvas = makeCanvas('global');
+    Object.assign(gCanvas.style, {
+      position: 'absolute', left: '0', top: '0', width: '100%', height: '100%', zIndex: '1', display: 'block', pointerEvents: 'none', opacity: '1',
+    });
+    const surfEl = document.createElement('div');
+    surfEl.className = 'surfaces';
+    Object.assign(surfEl.style, {
+      position: 'absolute', left: '0', top: '0', width: '100%', height: '100%', zIndex: '2', overflow: 'hidden', pointerEvents: 'none',
+    });
+    el.append(gCanvas, surfEl);
+    return {
+      id, el, gCanvas, gCtx: gCanvas.getContext('2d'), surfEl,
+      gBlank: '', gTestKey: '', gTargetObj: null, layerOp: { s: -1, v: null, show: null },
+      cur: { key: 'init', scene: null, start: 0, loop: false }, fading: [], prev: null,
+      L: null, layer: null,
+    };
+  }
 
   // 최대 fps 바꾸기 (조작 화면 미리보기: 출력 창이 열려 있으면 낮춤)
   setFps(fps) {
@@ -395,8 +444,9 @@ export class Renderer {
     this.stop();
     if (this.ro) this.ro.disconnect();
     if (this.unsubMedia) this.unsubMedia();
-    this.gCanvas.remove(); this.surfEl.remove(); this.dimEl.remove();
+    this.stackEl.remove(); this.dimEl.remove();
     this.entries.clear();
+    this.decks = []; this.deckMap.clear();
   }
 
   _tick(ts) {
@@ -433,19 +483,56 @@ export class Renderer {
     if (st === this.layoutState && this.layout) return;
     this.layoutState = st;
     this.layout = computeLayout(st, this.cw, this.ch);
+    this._syncDecks();
     this._syncCanvases();
   }
 
+  // 레이어 목록 → deck 만들기/지우기/순서/보이기
+  _syncDecks() {
+    const want = this.layout.layers;
+    const keep = new Set(want.map((g) => g.layer.id));
+    for (const [id, dk] of this.deckMap) {
+      if (!keep.has(id)) { dk.el.remove(); this.deckMap.delete(id); }
+    }
+    this.decks = want.map((g) => {
+      let dk = this.deckMap.get(g.layer.id);
+      if (!dk) {
+        dk = this._makeDeck(g.layer.id);
+        this.deckMap.set(g.layer.id, dk);
+        this._sizeDeck(dk);
+      }
+      dk.L = g;
+      dk.layer = g.layer;
+      dk.gBlank = '';  // 면 배치가 바뀌었을 수 있음 → 검은 바탕 다시
+      this._showDeck(dk, g.layer.visible !== false);
+      return dk;
+    });
+    let node = this.stackEl.firstChild;
+    for (const dk of this.decks) {
+      if (node === dk.el) { node = node.nextSibling; continue; }
+      this.stackEl.insertBefore(dk.el, node);
+    }
+  }
+
+  _showDeck(dk, on) {
+    if (dk.layerOp.show === on) return;
+    dk.layerOp.show = on;
+    dk.el.style.display = on ? 'block' : 'none';
+  }
+
   _sizeGlobal() {
+    for (const dk of this.decks) this._sizeDeck(dk);
+  }
+
+  _sizeDeck(dk) {
     let g = this.preview ? Math.min(this.dpr, 1) : this.dpr;
     const m = Math.max(this.cw, this.ch) * g;
     if (m > 4096) g *= 4096 / m;
     const w = Math.max(1, Math.round(this.cw * g)), h = Math.max(1, Math.round(this.ch * g));
-    if (this.gCanvas.width !== w || this.gCanvas.height !== h) {
-      this.gCanvas.width = w; this.gCanvas.height = h;
-      this.gBlank = false;
-      this.gTestKey = '';
-
+    if (dk.gCanvas.width !== w || dk.gCanvas.height !== h) {
+      dk.gCanvas.width = w; dk.gCanvas.height = h;
+      dk.gBlank = '';
+      dk.gTestKey = '';
     }
   }
 
@@ -481,7 +568,8 @@ export class Renderer {
       const tf = ls.valid ? matrix3dFor(e.w, e.h, ls.px) : '';
       if (tf !== e.tf) { e.tf = tf; if (tf) e.canvas.style.transform = tf; }
       // 삼각형·다각형: 틀(사각 캔버스)을 면 모양으로 잘라 냄
-      const clip = ls.shape ? `polygon(${ls.shape.map(([u, v]) => `${(u * 100).toFixed(3)}% ${(v * 100).toFixed(3)}%`).join(', ')})` : '';
+      const clip = ls.ellipse ? 'ellipse(50% 50% at 50% 50%)'
+        : ls.shape ? `polygon(${ls.shape.map(([u, v]) => `${(u * 100).toFixed(3)}% ${(v * 100).toFixed(3)}%`).join(', ')})` : '';
       if (clip !== e.clip) { e.clip = clip; e.canvas.style.clipPath = clip || 'none'; }
       const show = !!tf;
       if (show !== e.shown) { e.shown = show; e.canvas.style.display = show ? 'block' : 'none'; }
@@ -490,12 +578,14 @@ export class Renderer {
     for (const [id, e] of this.entries) {
       if (!keep.has(id)) { e.canvas.remove(); this.entries.delete(id); }
     }
-    // DOM 순서 = 배열 순서 (뒤에 있는 면이 위에 그려짐)
-    let node = this.surfEl.firstChild;
-    for (const ls of this.layout.list) {
-      const c = ls.entry.canvas;
-      if (node === c) { node = node.nextSibling; continue; }
-      this.surfEl.insertBefore(c, node);
+    // 면 캔버스는 자기 레이어 deck 안에, 목록 순서대로 (뒤에 있는 면이 위에 그려짐)
+    for (const dk of this.decks) {
+      let node = dk.surfEl.firstChild;
+      for (const ls of dk.L.list) {
+        const c = ls.entry.canvas;
+        if (node === c) { node = node.nextSibling; continue; }
+        dk.surfEl.insertBefore(c, node);
+      }
     }
   }
 
@@ -505,62 +595,84 @@ export class Renderer {
     this._ensureLayout(st);
     const dark = this._updateDim(st, dt);
 
-    if (!libsLoaded) { this._layers(0, 0); return; } // 효과 모듈 로드 전엔 검정
+    if (!libsLoaded) { for (const dk of this.decks) this._layers(dk, 0); return; } // 효과 모듈 로드 전엔 검정
 
     // 매핑 모드(global.edit)에서는 따로 고른 테스트 패턴이 없으면 '매핑 격자'를 보여 준다
     const test = st.global.test && st.global.test !== 'off' ? st.global.test : (st.global.edit ? 'map' : 'off');
     if (test !== 'off') {
-      this.cur = { key: 'test', scene: null, start: now, loop: false };
-      this.fading = [];
-      this.prev = null;
+      for (const dk of this.decks) {
+        dk.cur = { key: 'test', scene: null, start: now, loop: false };
+        dk.fading = [];
+        dk.prev = null;
+      }
       this.testOn = true;
       if (!dark) this._drawTest(st, test);
       return;
     }
-    if (this.testOn) { // 테스트 패턴에서 돌아옴 → 캐시 무효화
+    if (this.testOn) { // 테스트 패턴에서 돌아옴 → 캐시 무효화, 숨겼던 레이어 되돌림
       this.testOn = false;
-      this.gTestKey = '';
+      for (const dk of this.decks) {
+        dk.gTestKey = '';
+        dk.gBlank = '';
+        this._showDeck(dk, dk.layer.visible !== false);
+      }
       for (const e of this.entries.values()) e.testKey = '';
     }
 
-    // 장면 전환 감지 → 크로스페이드
     const cs = currentScene(st, now);
-    let key = cs ? cs.scene.id + '@' + Math.round(cs.start) : 'none';
-    if (cs && this.cur.scene && this.cur.scene.id === cs.scene.id && Math.abs(cs.start - this.cur.start) < SAME_RUN_MS) {
-      key = this.cur.key;          // 기준점만 살짝 다시 잡힘 → 같은 회차
-      this.cur.start = cs.start;
-    }
     const fade = Math.max(0, Number(st.playback.fade) || 0);
-    if (key !== this.cur.key) {
+    this._warmMedia(st, cs, now);
+    for (const dk of this.decks) {
+      const mine = dk.layer && dk.layer.scene ? this._fixedScene(st, dk.layer, now) : null;
+      this._frameDeck(dk, st, now, dark, fade, mine || cs);
+    }
+  }
+
+  // 장면 하나를 고정한 레이어: 그 장면을 계속 재생 (고정한 때부터 시간이 흐름)
+  _fixedScene(st, layer, now) {
+    const index = st.scenes.findIndex((x) => x.id === layer.scene);
+    if (index < 0) return null;
+    const start = layer.since > 0 ? layer.since : st.playback.startedAt;
+    return { index, scene: st.scenes[index], t: Math.max(0, (now - start) / 1000), start, remaining: Infinity };
+  }
+
+  // 레이어 하나 그리기: 장면 전환 감지 → 크로스페이드 → 면·전역 캔버스
+  _frameDeck(dk, st, now, dark, fade, cs) {
+    let key = cs ? cs.scene.id + '@' + Math.round(cs.start) : 'none';
+    if (cs && dk.cur.scene && dk.cur.scene.id === cs.scene.id && Math.abs(cs.start - dk.cur.start) < SAME_RUN_MS) {
+      key = dk.cur.key;          // 기준점만 살짝 다시 잡힘 → 같은 회차
+      dk.cur.start = cs.start;
+    }
+    if (key !== dk.cur.key) {
       // 지금 장면을 "지금 보이는 가중치 그대로" 물러나는 층으로 (검정 = 장면 없음/테스트 패턴에서 돌아옴도 층)
-      const w0 = this._curWeight(now, fade); // (this.fading 을 새 배열로 바꾸므로 push 전에 따로 계산)
-      this.fading.push({
-        scene: this.cur.scene, start: this.cur.start, loop: this.cur.loop,
+      const w0 = this._curWeight(dk, now, fade); // (dk.fading 을 새 배열로 바꾸므로 push 전에 따로 계산)
+      dk.fading.push({
+        scene: dk.cur.scene, start: dk.cur.start, loop: dk.cur.loop,
         w0, w: w0, since: now,
         // 전환 길이는 들어오는 장면 길이를 넘지 않게 (자동 진행 중일 때)
         cap: cs && Number.isFinite(cs.remaining) ? sceneDuration(cs.scene) : Infinity,
       });
-      this.cur = { key, scene: cs ? cs.scene : null, start: cs ? cs.start : now, loop: false };
+      dk.cur = { key, scene: cs ? cs.scene : null, start: cs ? cs.start : now, loop: false };
       if (cs) this._restartMedia(cs.scene);
     }
     if (cs) {
-      this.cur.scene = cs.scene;   // 같은 장면의 최신 값(파라미터 수정 즉시 반영)
-      this.cur.loop = Number.isFinite(cs.remaining); // 자동 진행 중이면 길이에서 끝남
+      dk.cur.scene = cs.scene;   // 같은 장면의 최신 값(파라미터 수정 즉시 반영)
+      dk.cur.loop = Number.isFinite(cs.remaining); // 자동 진행 중이면 길이에서 끝남
     }
-    const wCur = this._curWeight(now, fade); // 물러나는 층 가중치도 여기서 갱신·정리
-    this.prev = this.fading.length ? this.fading[this.fading.length - 1] : null;
-    this._warmMedia(st, cs, now);
+    const wCur = this._curWeight(dk, now, fade); // 물러나는 층 가중치도 여기서 갱신·정리
+    dk.prev = dk.fading.length ? dk.fading[dk.fading.length - 1] : null;
     if (dark) return; // 완전히 어두우면 그리지 않음
+    if (dk.layer && dk.layer.visible === false) return; // 숨긴 레이어
 
     const items = [];
-    for (const L of this.fading) {
-      if (!L.scene || L.w <= 0.001) continue;
-      const sc = st.scenes.find((x) => x.id === L.scene.id) || L.scene;
-      const d = this._desc(sc, (now - L.start) / 1000);
+    for (const F of dk.fading) {
+      if (!F.scene || F.w <= 0.001) continue;
+      const sc = st.scenes.find((x) => x.id === F.scene.id) || F.scene;
+      const d = this._desc(sc, (now - F.start) / 1000);
       if (!d) continue;
       // 길이에서 끝난 장면은 끝 모습(어둠)에서 멈춘 채 사라진다 — 반복형 효과가 페이드 중 다음 회차로 다시 켜지지 않게
-      if (d.eff.holdEnd && L.loop) d.t = Math.min(d.t, d.dur - 1e-3);
-      items.push({ d, w: L.w });
+      if (d.eff.holdEnd && F.loop) d.t = Math.min(d.t, d.dur - 1e-3);
+      items.push({ d, w: F.w });
     }
     if (cs) {
       const d = this._desc(cs.scene, cs.t);
@@ -570,37 +682,38 @@ export class Renderer {
     const glob = items.filter((x) => x.d.mode === 'global' && x.w > 0.001);
     const ws = surf.reduce((a, x) => a + x.w, 0);
     const wg = glob.reduce((a, x) => a + x.w, 0);
+    const L = dk.L;
 
-    // 면 레이어
+    // 면 캔버스
     if (surf.length) {
-      const L = this.layout;
       for (const ls of L.list) {
         if (!ls.entry.shown) continue;
-        this._compose(ls.entry, surf, (ctx, w, h, d) => this._drawSurface(ctx, w, h, d, ls));
+        this._compose(ls.entry, surf, (ctx, w, h, d) => this._drawSurface(ctx, w, h, d, ls, L));
       }
     }
-    // 전역 레이어
-    if (glob.length) {
-      this._compose(this._gTarget(), glob, (ctx, w, h, d) => this._drawGlobal(ctx, w, h, d));
-      this.gBlank = false;
-      this.gTestKey = '';
+    // 전역 캔버스: 이 레이어 면들 모양 안에만 (바깥은 투명 → 아래 레이어가 보임).
+    // 면 캔버스가 안 보일 때도 늘 검게 칠해 두어 아래 레이어를 가린다.
+    // 위(면) 불투명도 = 면 장면 가중치, 아래(전역)는 위에 가려지는 몫을 보정해 어둡게
+    const og = glob.length ? (ws >= 0.999 ? 0 : Math.min(1, wg / (1 - ws))) : 0;
+    if (og > 0.001) {
+      this._compose(this._gTarget(dk), glob, (ctx, w, h, d) => this._drawGlobal(ctx, w, h, d, L));
+      if (og < 0.999) this._dimGlobal(dk, 1 - og);
+      dk.gBlank = '';
+      dk.gTestKey = '';
     } else {
-      this._clearGlobal();
+      this._clearGlobal(dk);
     }
-    // 위(면) 불투명도 = 면 장면 가중치, 아래(전역)는 위에 가려지는 몫을 보정
-    const os = surf.length ? ws : 0;
-    const og = glob.length ? (ws >= 0.999 ? 0 : Math.min(1, wg / (1 - ws))) : 1;
-    this._layers(os, og);
+    this._layers(dk, surf.length ? ws : 0);
   }
 
   // 지금 장면 가중치 = 1 − 물러나는 층들의 합. 층 가중치를 갱신하고 다 사라진 층은 버린다.
-  _curWeight(now, fade) {
+  _curWeight(dk, now, fade) {
     let sum = 0;
     const keep = [];
-    for (const L of this.fading) {
-      const F = Math.min(fade, L.cap) * 1000;
-      L.w = F > 0 ? L.w0 * (1 - smooth((now - L.since) / F)) : 0;
-      if (L.w > 0.001) { keep.push(L); sum += L.w; }
+    for (const F of dk.fading) {
+      const T = Math.min(fade, F.cap) * 1000;
+      F.w = T > 0 ? F.w0 * (1 - smooth((now - F.since) / T)) : 0;
+      if (F.w > 0.001) { keep.push(F); sum += F.w; }
     }
     // 너무 많이 겹치면(전환 중 연타 등) 가장 옅은 층부터 버림
     while (keep.length > MAX_FADING) {
@@ -609,7 +722,7 @@ export class Renderer {
       sum -= keep[k].w;
       keep.splice(k, 1);
     }
-    this.fading = keep;
+    dk.fading = keep;
     return clamp01(1 - sum);
   }
 
@@ -662,32 +775,44 @@ export class Renderer {
     try { for (const n of sceneMediaNames(scene)) m.restart(n); } catch (err) { this._logOnce('media-restart', err); }
   }
 
-  _gTarget() {
-    if (!this.gTargetObj) this.gTargetObj = { ctx: this.gCtx, w: 0, h: 0, scratch: null, scratchCtx: null };
-    const t = this.gTargetObj;
-    t.w = this.gCanvas.width; t.h = this.gCanvas.height;
+  _gTarget(dk) {
+    if (!dk.gTargetObj) dk.gTargetObj = { ctx: dk.gCtx, w: 0, h: 0, scratch: null, scratchCtx: null };
+    const t = dk.gTargetObj;
+    t.w = dk.gCanvas.width; t.h = dk.gCanvas.height;
     return t;
   }
 
-  _clearGlobal() {
-    this.gTestKey = '';
-    if (this.gBlank) return;
-    resetCtx(this.gCtx);
-    this.gCtx.fillStyle = '#000';
-    this.gCtx.fillRect(0, 0, this.gCanvas.width, this.gCanvas.height);
-    this.gBlank = true;
+  // 전역 캔버스 비우기: 레이어 면 모양 안만 검게 (아래 레이어를 가림), 바깥은 투명
+  _clearGlobal(dk) {
+    dk.gTestKey = '';
+    const ctx = dk.gCtx, w = dk.gCanvas.width, h = dk.gCanvas.height;
+    const key = `${w}x${h}`;
+    if (dk.gBlank === key) return;
+    resetCtx(ctx);
+    ctx.clearRect(0, 0, w, h);
+    if (dk.L && surfacesPath(ctx, w, h, dk.L)) {
+      ctx.fillStyle = '#000';
+      ctx.fill();
+    }
+    dk.gBlank = key;
   }
 
-  _layers(os, og) {
-    const s = Math.round(os * 1000) / 1000, g = Math.round(og * 1000) / 1000;
-    if (s !== this.layerOp.s) {
-      this.layerOp.s = s;
-      this.surfEl.style.opacity = String(s);
-      this.surfEl.style.visibility = s > 0 ? 'visible' : 'hidden';
+  // 전역 장면이 일부만 보여야 할 때(크로스페이드) 면 모양 안을 검게 덮어 어둡게
+  _dimGlobal(dk, a) {
+    const ctx = dk.gCtx, w = dk.gCanvas.width, h = dk.gCanvas.height;
+    resetCtx(ctx);
+    if (dk.L && surfacesPath(ctx, w, h, dk.L)) {
+      ctx.fillStyle = `rgba(0,0,0,${clamp01(a).toFixed(4)})`;
+      ctx.fill();
     }
-    if (g !== this.layerOp.g) {
-      this.layerOp.g = g;
-      this.gCanvas.style.opacity = String(g);
+  }
+
+  _layers(dk, os) {
+    const s = Math.round(os * 1000) / 1000;
+    if (s !== dk.layerOp.s) {
+      dk.layerOp.s = s;
+      dk.surfEl.style.opacity = String(s);
+      dk.surfEl.style.visibility = s > 0 ? 'visible' : 'hidden';
     }
   }
 
@@ -723,23 +848,23 @@ export class Renderer {
     }
   }
 
-  _drawSurface(ctx, w, h, d, ls) {
+  _drawSurface(ctx, w, h, d, ls, L = this.layout) {
     resetCtx(ctx);
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, w, h);
-    this._safeDraw(d.eff, surfaceInfo(ctx, w, h, d, ls, this.layout, this.mediaFn), ctx);
+    this._safeDraw(d.eff, surfaceInfo(ctx, w, h, d, ls, L, this.mediaFn), ctx);
   }
 
-  _drawGlobal(ctx, w, h, d) {
+  _drawGlobal(ctx, w, h, d, L = this.layout) {
     resetCtx(ctx);
-    ctx.fillStyle = '#000';
-    ctx.fillRect(0, 0, w, h);
-    const L = this.layout;
+    ctx.clearRect(0, 0, w, h);
     if (!L.n) return;
     ctx.save();
-    // 켜진 모든 면의 합집합으로 자르기
+    // 이 레이어 면들의 합집합으로 자르기 (안은 검은 바탕 위에 효과, 바깥은 투명)
     if (surfacesPath(ctx, w, h, L)) {
       ctx.clip();
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, w, h);
       this._safeDraw(d.eff, globalInfo(ctx, w, h, d, L, this.mediaFn), ctx);
     }
     ctx.restore();
@@ -771,15 +896,23 @@ export class Renderer {
           }
         } catch (err) { this._logOnce('test', err); }
       }
-      this._clearGlobal();
-      this._layers(1, 1);
+      for (const dk of this.decks) {
+        this._showDeck(dk, dk.layer.visible !== false);
+        this._clearGlobal(dk);
+        this._layers(dk, 1);
+      }
       return;
     }
-    // full / grid — 출력 전체
-    const ctx = this.gCtx, w = this.gCanvas.width, h = this.gCanvas.height;
+    // full / grid — 출력 전체: 맨 아래 레이어의 전역 캔버스에 그리고 나머지 레이어는 잠시 숨김
+    const dk0 = this.decks[0];
+    if (!dk0) return;
+    for (const dk of this.decks) this._showDeck(dk, dk === dk0);
+    this._layers(dk0, 0);
+    const ctx = dk0.gCtx, w = dk0.gCanvas.width, h = dk0.gCanvas.height;
     const gkey = `${test}|${w}x${h}|${st.output.w}x${st.output.h}`;
-    if (this.gTestKey === gkey) { this._layers(0, 1); return; }
-    this.gTestKey = gkey;
+    if (dk0.gTestKey === gkey) return;
+    dk0.gTestKey = gkey;
+    dk0.gBlank = '';
     resetCtx(ctx);
     if (test === 'full') {
       ctx.fillStyle = '#fff';
@@ -814,8 +947,6 @@ export class Renderer {
       ctx.textBaseline = 'top';
       ctx.fillText(`${st.output.w}×${st.output.h}`, Math.round(w * 0.1) + lw * 6, Math.round(h * 0.1) + lw * 6);
     }
-    this.gBlank = false;
-    this._layers(0, 1);
   }
 
   // 매핑 모드: 면마다 칸 수. 칸이 어느 면에서나 비슷한 크기의 정사각형이 되도록 면의 실제(화면상) 변 길이로 정한다.

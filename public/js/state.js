@@ -4,6 +4,14 @@
 export const FACES = ['top', 'left', 'right', 'front', 'flat'];
 export const FACE_LABELS = { top: '윗면', left: '왼쪽', right: '오른쪽', front: '정면', flat: '평면' };
 export const TEST_MODES = ['off', 'faces', 'white', 'full', 'grid'];
+// 면 모양: 꼭짓점 그대로(사각형·삼각형·다각형) 또는 원 — 원은 꼭짓점 4개(원근 사각형) 안에 꽉 차는 타원
+export const SHAPES = ['poly', 'ellipse'];
+// 레이어: 아래→위 순서. 위 레이어의 면이 아래 레이어를 가린다. 레이어마다 재생 목록을 따르거나 장면 하나를 고정.
+export const BASE_LAYER = 'l_base';
+export const MAX_LAYERS = 16;
+export function baseLayer() {
+  return { id: BASE_LAYER, name: '기본 레이어', visible: true, scene: null, since: 0 };
+}
 
 // uid('s') → 's_ab12cd'
 export function uid(prefix = 'x', len = 6) {
@@ -75,6 +83,7 @@ function demoSurfaces(W, H) {
     face: f.face,
     corners: f.pts.map(([x, y]) => [r((ox + x * k) / W), r((oy + y * k) / H)]),
     enabled: true,
+    layer: BASE_LAYER,
   }));
 }
 
@@ -98,6 +107,7 @@ export function defaultState() {
     version: 1,
     rev: 0,
     output,
+    layers: [baseLayer()],
     surfaces: demoSurfaces(output.w, output.h),
     scenes: DEMO_PLAYLIST.map(([effect, name, duration, palette]) => ({
       id: uid('c'), name, effect, duration, palette, params: {},
@@ -133,6 +143,9 @@ function normSurface(raw, ids) {
   const face = FACES.includes(raw.face) ? raw.face : 'flat';
   const name = typeof raw.name === 'string' && raw.name.trim() ? raw.name.slice(0, 80) : `${box}번 ${FACE_LABELS[face]}`;
   const out = { ...raw, id, name, box, face, corners, enabled: raw.enabled !== false };
+  // 원은 꼭짓점 4개일 때만 (원근 사각형에 내접하는 타원)
+  if (raw.shape === 'ellipse' && corners.length === 4) out.shape = 'ellipse'; else delete out.shape;
+  out.layer = typeof raw.layer === 'string' ? raw.layer : BASE_LAYER; // 없는 레이어는 normalizeState 가 첫 레이어로
   // 실제 크기(cm, 선택): 양수만 남김
   delete out.size;
   if (isObj(raw.size)) {
@@ -160,6 +173,23 @@ function normScene(raw, ids) {
   return { ...raw, id, name, effect, duration: num(raw.duration, 10, 1, 3600), palette, params };
 }
 
+// 레이어 목록 (아래→위). 비었으면 기본 레이어 하나. 고정 장면이 없어진 장면이면 재생 목록 따름(null).
+function normLayers(raw, scenes) {
+  const ids = new Set();
+  const sceneIds = new Set(scenes.map((c) => c.id));
+  const out = [];
+  for (const l of Array.isArray(raw) ? raw : []) {
+    if (!isObj(l) || out.length >= MAX_LAYERS) continue;
+    let id = typeof l.id === 'string' && ID_RE.test(l.id) ? l.id : uid('l');
+    while (ids.has(id)) id = uid('l');
+    ids.add(id);
+    const name = typeof l.name === 'string' && l.name.trim() ? l.name.slice(0, 80) : `레이어 ${out.length + 1}`;
+    const scene = typeof l.scene === 'string' && sceneIds.has(l.scene) ? l.scene : null;
+    out.push({ ...l, id, name, visible: l.visible !== false, scene, since: num(l.since, 0, 0, 8.64e15) });
+  }
+  return out.length ? out : [baseLayer()];
+}
+
 // 불러오거나 받은 상태는 항상 이걸 거친다: 빠진 값 채우기, 깨진 면 버리기, 숫자 범위 맞추기.
 // 모르는 키는 그대로 둔다(앞으로의 확장 대비).
 export function normalizeState(s) {
@@ -167,6 +197,9 @@ export function normalizeState(s) {
   const sIds = new Set(), cIds = new Set();
   const surfaces = (Array.isArray(s.surfaces) ? s.surfaces : []).map((x) => normSurface(x, sIds)).filter(Boolean);
   const scenes = (Array.isArray(s.scenes) ? s.scenes : []).map((x) => normScene(x, cIds)).filter(Boolean);
+  const layers = normLayers(s.layers, scenes);
+  const lIds = new Set(layers.map((l) => l.id));
+  for (const x of surfaces) if (!lIds.has(x.layer)) x.layer = layers[0].id;
   const o = isObj(s.output) ? s.output : {};
   const pb = isObj(s.playback) ? s.playback : {};
   const g = isObj(s.global) ? s.global : {};
@@ -176,6 +209,7 @@ export function normalizeState(s) {
     version: 1,
     rev: Math.floor(num(s.rev, 0, 0, Number.MAX_SAFE_INTEGER)),
     output: { ...o, w: Math.round(num(o.w, 1920, 16, 32768)), h: Math.round(num(o.h, 1080, 16, 32768)) },
+    layers,
     surfaces,
     scenes,
     playback: {

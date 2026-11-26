@@ -9,8 +9,8 @@ import { resolve } from 'node:path';
 const HANGUL = /[가-힣]/;
 const SPEC_IDS = ['solid', 'grid', 'sequence', 'outline', 'light', 'stripes', 'tunnel', 'sweep', 'fill', 'wave',
   'circuit', 'rain', 'glitch', 'hollow', 'lissajous', 'warp', 'eq',
-  'relay', 'handoff', 'eyes', 'media'];
-const GLOBAL_IDS = new Set(['sweep', 'fill', 'wave', 'warp', 'eq', 'relay', 'handoff', 'eyes']);
+  'relay', 'handoff', 'eyes', 'balloon', 'deepsea', 'catwitch', 'media'];
+const GLOBAL_IDS = new Set(['sweep', 'fill', 'wave', 'warp', 'eq', 'relay', 'handoff', 'eyes', 'deepsea', 'catwitch']);
 const PARAM_TYPES = new Set(['range', 'color', 'select', 'checkbox', 'media']);
 const COMPOSITES = new Set(['source-over', 'lighter', 'multiply', 'screen', 'destination-out', 'source-atop', 'destination-in', 'copy', 'overlay']);
 const ASPECT = 16 / 9;
@@ -138,6 +138,8 @@ function stage() {
     { id: 'p7', box: 7, face: 'flat', corners: [[0.82, 0.08], [0.95, 0.1], [0.94, 0.3], [0.81, 0.28]], enabled: true },
     // 삼각형·오각형 면 (모양으로 잘라 내는 면)
     { id: 'tri8', box: 8, face: 'flat', corners: [[0.6, 0.05], [0.72, 0.3], [0.5, 0.28]], enabled: true },
+    // 원 면 (풍선)
+    { id: 'c10', box: 10, face: 'flat', shape: 'ellipse', corners: [[0.4, 0.05], [0.5, 0.05], [0.5, 0.23], [0.4, 0.23]], enabled: true },
     { id: 'pen9', box: 9, face: 'flat', corners: [0, 1, 2, 3, 4].map((i) => [0.3 + 0.08 * Math.cos(-Math.PI / 2 + (i * 2 * Math.PI) / 5), 0.15 + 0.12 * Math.sin(-Math.PI / 2 + (i * 2 * Math.PI) / 5)]), enabled: true },
   ];
   // 박스 순위: 가장 아래(중심 y 최대) 먼저, 같으면 왼쪽 먼저

@@ -1,0 +1,42 @@
+<!doctype html>
+<!-- 고양이 마녀: 걷기는 Rive(부드럽게), 마법 쏘기는 스프라이트 시트(뚝뚝 끊기는 맛). 둘을 이어 붙여 본다. 인터넷 없이 동작. ?t=초 로 한 순간 고정 -->
+<meta charset="utf-8">
+<title>고양이 마녀 · 걷다가 마법 쏘기</title>
+<style>
+  body{margin:0;background:#000;color:#ddd;font:14px/1.6 "Malgun Gothic",sans-serif;padding:16px}
+  h1{font-size:18px;margin:0 0 8px} p{margin:0 0 10px;color:#aaa}
+  #stage{position:relative;height:520px;overflow:hidden;border-bottom:1px solid #222}
+  #walk,#cast{position:absolute;top:0;left:0}
+  #walk{width:314px;height:442px}
+</style>
+<h1>고양이 마녀 · 걷다가 마법 쏘기</h1>
+<p>걷기는 Rive, 마법 쏘기는 스프라이트 시트예요. 걸어오다 멈춰서 마법을 쏘고 다시 걸어가요. <span id="st"></span></p>
+<div id="stage"><canvas id="walk" width="628" height="884"></canvas><canvas id="cast" width="560" height="440"></canvas></div>
+<script src="vendor/rive/rive.js"></script>
+<script>
+rive.RuntimeLoader.setWasmUrl('vendor/rive/rive.wasm');
+const B = '_sian/halloween/', FIX = new URLSearchParams(location.search).get('t');
+const walkEl = document.getElementById('walk'), castEl = document.getElementById('cast'), cx = castEl.getContext('2d'), st = document.getElementById('st');
+const K = 0.6, RIVE_FOOT = [306 * K, 654 * K];                  // Rive 캔버스 안에서 두 발 사이 바닥의 위치
+new rive.Rive({ src: B + 'cat.riv?v=' + Date.now(), canvas: walkEl, artboard: 'CatWalk', stateMachines: 'State Machine 1', autoplay: true,
+  layout: new rive.Layout({ fit: rive.Fit.Contain }), onLoad: () => { window.__ok = 1; }, onLoadError: (e) => { st.textContent = 'Rive 불러오기 실패'; window.__err = e; } });
+(async () => {
+  const meta = await (await fetch(B + 'cat.json')).json();
+  const [FW, FH] = meta.frame, [AX, AY] = meta.anchor, hold = meta.cast.hold, castLen = hold.reduce((a, b) => a + b, 0);
+  const sheet = await new Promise((r) => { const i = new Image(); i.onload = () => r(i); i.src = B + meta.cast.file; });
+  const castFrame = (u) => { let acc = 0; for (let i = 0; i < hold.length; i++) { acc += hold[i]; if (u < acc) return i; } return hold.length - 1; };
+  const GROUND = 470, SPEED = 130, WALK_T = 4.0, LOOP = WALK_T + castLen + WALK_T;
+  function frame(now) {
+    const t = FIX != null ? +FIX : now / 1000, u = t % LOOP;
+    const casting = u >= WALK_T && u < WALK_T + castLen;
+    const x = 140 + (u < WALK_T ? u : casting ? WALK_T : u - castLen) * SPEED;       // 두 발 사이 바닥의 x
+    walkEl.style.visibility = casting ? 'hidden' : 'visible'; castEl.style.visibility = casting ? 'visible' : 'hidden';
+    if (casting) {
+      cx.clearRect(0, 0, FW, FH); cx.drawImage(sheet, castFrame(u - WALK_T) * FW, 0, FW, FH, 0, 0, FW, FH);
+      castEl.style.left = (x - AX - 18) + 'px'; castEl.style.top = (GROUND - AY) + 'px';
+    } else { walkEl.style.left = (x - RIVE_FOOT[0]) + 'px'; walkEl.style.top = (GROUND - RIVE_FOOT[1]) + 'px'; }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>

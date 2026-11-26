@@ -1,0 +1,91 @@
+<!doctype html>
+<!-- 겨울 구 디자인 시안: 왼쪽은 실제로 움직이는 그림, 오른쪽은 참고한 핀터레스트 그림 -->
+<meta charset="utf-8">
+<title>구 디자인 시안</title>
+<style>
+  body{margin:0;background:#000;color:#eee;font:15px/1.6 "Malgun Gothic",sans-serif;padding:24px}
+  h1{font-size:22px;margin:0 0 4px} p.sub{margin:0 0 24px;color:#aaa}
+  section{display:grid;grid-template-columns:300px 1fr;gap:24px;padding:22px 0;border-top:1px solid #333;align-items:start}
+  canvas{width:300px;height:300px;display:block}
+  h2{font-size:18px;margin:0 0 6px} .note{color:#bbb;margin:0 0 12px;max-width:60em}
+  .refs{display:flex;gap:10px;flex-wrap:wrap} .refs img{height:170px;border-radius:8px;background:#222}
+  .lab{color:#888;font-size:13px;margin:10px 0 6px}
+  h3.grp{font-size:20px;margin:36px 0 8px;padding:6px 12px;border-left:6px solid #e42632;background:#161616}
+  h3.grp.hw{border-color:#ff26d6}
+  .strip{display:flex;gap:14px;flex-wrap:wrap;margin:8px 0 8px} .strip figure{margin:0;text-align:center;color:#bbb;font-size:13px} .strip canvas{width:150px;height:150px}
+</style>
+<h1>구 디자인 시안 — 겨울 · 할로윈</h1>
+<p class="sub">왼쪽: 구에 쏠 그림(움직임 포함) · 오른쪽: 참고한 핀터레스트 그림. 위치·배치는 아직 정하지 않았어요.</p>
+<div class="lab">한눈에 비교 (위: 겨울, 아래: 할로윈)</div>
+<div class="strip" id="stripW"></div>
+<div class="strip" id="stripH"></div>
+<div id="list"></div>
+<script type="module">
+import { drawCharacter } from './js/effects/balloon.js';
+const PIN = 'https://i.pinimg.com/236x/';
+const cans = [];
+const ITEMS = [
+  { group: '겨울' },
+  { kind: 'globe', name: '1. 스노우글로브', note: '유리 공 속 밤 풍경. 눈이 천천히 내리다가 7초마다 흔든 것처럼 휘돌아요. 굵은 흰 광택 줄·짙은 외곽선·층층이 전나무·빨간 집은 참고 그림에서 가져왔어요.',
+    refs: ['13/90/9d/13909ddb6b5936bcb0ceb15f2db65e99', '5e/59/f6/5e59f6511fa2d4d360c7d740ea45c725', 'd4/77/bf/d477bf93f4ed44208466dc6c0c42f3c8', 'b4/62/f3/b462f3d535bcd5cf30f6a75dec55c026'] },
+  { kind: 'flake', name: '2. 눈 결정', note: '통통한 여섯 갈래 결정이 구 표면에 붙어 천천히 돌아요. 둘레의 빨간 원·흰 원 속 작은 결정은 옛 그림풍(가운데 참고 그림)에서 가져왔어요.',
+    refs: ['38/08/21/380821d69e2c8c66ae9c3f7363ec7b4b', 'f9/dd/ba/f9ddba8f049784410fb7a6c485954e5e', '7b/6b/07/7b6b07241be1ebbc962ea91265894d78'] },
+  { kind: 'candy', name: '3. 박하사탕 (최면)', note: '빨강·크림 바람개비 무늬가 빙글빙글 돌고, 휘는 정도가 숨 쉬듯 바뀌어요. 중심이 구 위를 천천히 떠다녀요.',
+    refs: ['10/6b/68/106b68478e87296d0d23f8dd082451bf', '71/eb/e5/71ebe5fef8567f6cc6c5d2ceb25185a1', '1f/43/25/1f432561ce41c09697630615e3f9760b', '98/ea/b6/98eab617fccb3ba91680a91341c83204'] },
+  { kind: 'snowman', name: '4. 눈사람 얼굴', note: '몸 없이 얼굴만 공 가득, 광각으로 바짝 찍은 것처럼. 고개를 이리저리 돌리고 눈을 깜빡여요. 파이 조각 눈·당근 코·숯 입·분홍 볼은 참고 그림에서 가져왔어요.',
+    refs: ['ce/87/c8/ce87c85977f57e2d52bf7b73967d30a8', '5e/eb/81/5eeb81758ba3b13da45376456bff8ef7', 'b6/28/90/b62890dff46b257a1ee134ccd994bc06'] },
+  { kind: 'ornament', name: '5. 트리 장식', note: '빨강·초록 세로 줄무늬 공이 옆으로 굴러가요. 초록 줄엔 금색 별, 빨강 줄엔 크림색 반짝이, 꼭대기엔 금색 꼭지.',
+    refs: ['86/e6/f8/86e6f834763949e3933520bcb1b31410', 'd0/32/9f/d0329f9980ffe6af2d289998b44e71d0', '08/4b/9d/084b9ddbcaae04ab533adbc218a4cd66'] },
+  { group: '할로윈', cls: 'hw' },
+  { hw: 1, kind: 'eye', name: '눈알', note: '흰 구에 진보라 눈동자가 가장자리까지 굴러다녀요. 뒤쪽에 분홍·붉은 핏줄 띠.' },
+  { hw: 1, kind: 'face', name: '분홍 얼굴', note: '커다란 만화 눈 둘, 삐뚤빼뚤 입. 얼굴이 구 위에서 이리저리 돌아요.' },
+  { hw: 1, kind: 'peek', name: '주황 얼굴', note: '분홍 얼굴과 같은 생김새, 주황색.' },
+  { hw: 1, kind: 'ring', name: '검은 공의 고리', note: '새까만 구에 가는 고리와 굵은 띠가 감겨 숨 쉬듯 커졌다 작아져요.' },
+  { hw: 1, kind: 'swirl', name: '무지개', note: '삐뚤빼뚤 무지개 띠가 한 점에서 번져 나가 뒤쪽까지 감겨요.' },
+  { hw: 1, kind: 'liquid', name: '분홍 물', note: '분홍 물이 찰랑이며 차 있는 공. (평면 그림)' },
+  { hw: 1, kind: 'slime', name: '슬라임', note: '위에서 흘러내리는 라임색 덩어리. (평면 그림)' },
+];
+const list = document.getElementById('list');
+
+for (const it of ITEMS) {
+  if (it.group) { const h3 = document.createElement('h3'); h3.className = 'grp ' + (it.cls || ''); h3.textContent = it.group; list.append(h3); continue; }
+  { // 한눈에 비교 줄
+    const f = document.createElement('figure'), sc = document.createElement('canvas');
+    sc.width = sc.height = 300;
+    f.append(sc, document.createTextNode(it.name.replace(/^\d+\. /, '')));
+    document.getElementById(it.hw ? 'stripH' : 'stripW').append(f);
+    cans.push([sc, it.kind]);
+  }
+  const sec = document.createElement('section');
+  const c = document.createElement('canvas');
+  c.width = c.height = 600;
+  const right = document.createElement('div');
+  right.innerHTML = `<h2>${it.name}</h2><p class="note">${it.note}</p>` + (it.refs ? '<div class="lab">참고한 그림 (핀터레스트)</div>' : '<div class="lab">참고: 인스타그램 풍선 영상 (앞서 프레임 단위로 분석한 것)</div>');
+  const refs = document.createElement('div');
+  refs.className = 'refs';
+  for (const r of it.refs || []) { const im = new Image(); im.src = PIN + r + '.jpg'; im.referrerPolicy = 'no-referrer'; im.alt = '참고 그림'; refs.append(im); }
+  right.append(refs);
+  sec.append(c, right);
+  list.append(sec);
+  cans.push([c, it.kind]);
+}
+const t0 = performance.now();
+function frame() {
+  const t = 12 + (performance.now() - t0) / 1000;
+  cans.forEach(([c, kind], n) => {
+    const ctx = c.getContext('2d');
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const h = c.width / 2;
+    ctx.clearRect(0, 0, c.width, c.height);
+    ctx.save();
+    ctx.translate(h, h);
+    ctx.scale(h, h);
+    ctx.beginPath(); ctx.arc(0, 0, 1, 0, Math.PI * 2); ctx.clip();
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    drawCharacter(ctx, kind, t, 4, t - 8);
+    ctx.restore();
+  });
+  requestAnimationFrame(frame);
+}
+frame();
+</script>

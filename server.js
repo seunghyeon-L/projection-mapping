@@ -27,6 +27,7 @@ const MIME = {
   '.map': 'application/json; charset=utf-8', '.ico': 'image/x-icon',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
   '.gif': 'image/gif', '.webp': 'image/webp', '.woff2': 'font/woff2',
+  '.wasm': 'application/wasm', '.riv': 'application/octet-stream',
   '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime',
 };
 

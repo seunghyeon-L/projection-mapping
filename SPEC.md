@@ -64,13 +64,21 @@ Coordinates of corners are **normalized 0..1 of the output viewport** (x right, 
   version: 1,
   rev: 0,                         // bumped by store.update
   output: { w: 1920, h: 1080 },   // projector pixel size, written by output page on resize (innerWidth*dpr, innerHeight*dpr)
+  layers: [{                      // 아래→위 순서. 위 레이어의 면이 아래 레이어를 늘 가린다 (빈 배열이면 기본 레이어 하나)
+    id: 'l_base', name: '기본 레이어',
+    visible: true,                 // false = 출력·편집에서 숨김
+    scene: null,                   // null = 재생 목록 따라감 | scene id = 이 장면만 계속 (없어진 id 는 null 로)
+    since: 0                       // scene 을 고정한 때 (epoch ms) — 고정 장면의 t 기준
+  }],
   surfaces: [{
     id: 's_ab12cd',
     name: '1번 윗면',
     box: 1,                        // integer group (a physical box). Faces of same box share it.
     face: 'top',                   // 'top' | 'left' | 'right' | 'front' | 'flat'
     corners: [[x,y],[x,y],[x,y],[x,y]],  // TL, TR, BR, BL in the CONTENT's orientation
-    enabled: true
+    enabled: true,
+    layer: 'l_base',               // 레이어 id (모르는 id → 첫 레이어)
+    shape: 'ellipse'               // 선택. 꼭짓점 4개일 때만 — 원근 사각형에 내접하는 타원 (아니면 키 없음)
   }],
   scenes: [{
     id: 'c_ab12cd',
@@ -255,10 +263,27 @@ and `f.shape` = polygon in canvas px (null for quads); global effects get the re
 Editor: no automatic magnet — snap only while Alt is held during a drag, or with `S` (selected corner → nearest other corner);
 edge double-click / `+` inserts a point, Delete removes one (min 3).
 
+Circles: `surface.shape === 'ellipse'` (4 corners only). The renderer keeps the 4-corner frame and homography, clips the
+surface canvas with CSS `clip-path: ellipse(50% 50% at 50% 50%)`, passes `f.shape` = 48-point circle in canvas px, and uses
+the circle mapped through the homography (`ellipsePoints`) as `poly` for global clipping, bounds and editor hit-tests.
+
+Layers: `computeLayout` sorts surfaces by (layer index, list index) and returns `layers: [{layer, list, n, surfaces, bounds,
+boxCount}]` (bottom→top); `i` / `boxIndex` / `strip` are per layer. The renderer keeps one deck per layer
+(`div.layer` with `isolation:isolate` → `canvas.global` + `div.surfaces`), each with its own current/fading scene stack.
+A layer's global canvas is transparent outside the layer's surfaces and black inside, so upper layers always occlude lower ones.
+Surface and global effects receive only their own layer's surfaces (`f.surfaces`, `f.n`, `f.bounds`).
+
 Face-to-face interaction (global; helpers in `effects/_faces.js`: facesPx, polyPath, hopOrder = fixed 64-step cycle of who passes to whom, from face positions only):
 19. `relay` 신호 주고받기 — sender charges up, a light comet flies to the receiver, receiver flashes, ring spreads to neighbours, afterglow.
 20. `handoff` 빛 넘겨주기 — one light block wipes out of a face toward the next face and wipes into it from the facing side.
 21. `eyes` 서로 바라보기 — an eye on each face (drawn in the face's own axes); everyone looks at the face that is "speaking", blinking.
+22. `balloon` 풍선 쇼 (surface) — one timeline for a cluster of circle faces (balloons) in front of wall faces: balloons light up
+    one by one (f.i order) as a spherical maze grid zooming in, wall faces fill with grid cells row by row from the bottom at `wallAt`,
+    then from `swapAt` each balloon flashes and turns into a flat, saturated, hand-drawn-wobble character (slime, peeking face, rainbow rings,
+    rising liquid, eyeball, ring on black, face — by f.i); 4 s later the wall grid cuts out and a lime slime stem drips down the wall seam.
+    Uses its own fixed colours, not the palette. Per-balloon override: `params.chars[surfaceId]` = eye|face|peek|ring|swirl|liquid|slime|grid|off
+    (the control page builds the table from the effect's `perSurface: {key, label, hint, empty, options, filter}`).
+    Circle faces (`shape:'ellipse'`) = balloons, others = wall.
 
 Visual direction: refined, light-based, smooth easing (no bounce, no glitch, no pop-in, no busy random
 flicker). Think real projection-mapping shows: crisp white light on matte white boxes, soft falloff,

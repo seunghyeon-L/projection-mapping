@@ -4,10 +4,12 @@
 //  · Shift = 미세(×0.25), ⌘/Ctrl = 겹친 모서리 함께 이동
 //  · 자석(다른 면 모서리에 딱 붙기)은 저절로 되지 않는다 — Alt(Option)를 누른 채 끌 때만, 또는 S 키로
 //  · 면은 삼각형·사각형·다각형(꼭짓점 3~16개): 변을 더블클릭하거나 + 키로 꼭짓점 추가, Delete 로 삭제
+//  · 원 면은 바깥 사각형 꼭짓점 4개로 맞춘다 (꼭짓점 추가·삭제 없음)
+//  · 레이어: 위 레이어의 면을 먼저 잡는다. 숨긴 레이어의 면은 보이지도 잡히지도 않는다(선택된 면 빼고)
 //  · 키보드: 방향키 1px(Shift ×10), Tab/Shift+Tab 모서리 순환, [ ] 면 순환, Esc 선택 해제
 // 선택은 BroadcastChannel('mapping-sel') 로 다른 창과 공유.
 
-import { pointInQuad, surfaceValid, MIN_POINTS, MAX_POINTS } from './homography.js';
+import { pointInQuad, surfaceValid, surfaceOutline, MIN_POINTS, MAX_POINTS } from './homography.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const ACCENT = '#ffb020';
@@ -147,8 +149,17 @@ export class Editor {
     return Math.hypot((a[0] - b[0]) * R.w, (a[1] - b[1]) * R.h);
   }
 
+  // 보이는 면들, 쌓인 순서대로(아래 레이어 → 위 레이어, 같은 레이어 안에서는 목록 순서)
   _enabledSurfaces(st) {
-    return st.surfaces.filter((s) => s.enabled || s.id === this.sel.surfaceId);
+    const layers = Array.isArray(st.layers) ? st.layers : [];
+    const li = new Map(layers.map((l, i) => [l.id, i]));
+    const hidden = new Set(layers.filter((l) => l.visible === false).map((l) => l.id));
+    const order = (x) => (li.has(x.layer) ? li.get(x.layer) : 0);
+    return st.surfaces
+      .map((s, i) => ({ s, i }))
+      .filter(({ s }) => (s.enabled && !hidden.has(s.layer)) || s.id === this.sel.surfaceId)
+      .sort((a, b) => order(a.s) - order(b.s) || a.i - b.i)
+      .map(({ s }) => s);
   }
 
   // 포인터 위치(정규화)에서 무엇을 잡는지
@@ -167,7 +178,7 @@ export class Editor {
     for (let k = list.length - 1; k >= 0; k--) {
       const s = list[k];
       if (!s.enabled) continue;
-      const inside = pointInQuad(p, s.corners);
+      const inside = pointInQuad(p, surfaceOutline(s));
       s.corners.forEach((c, i) => {
         const d = this._dpx(p, c, R);
         if (d > HIT_OTHER) return;
@@ -177,9 +188,9 @@ export class Editor {
     }
     if (hit) return hit;
     // 3) 면 안쪽 — 선택된 면 우선, 아니면 위에 그려진(배열 뒤쪽) 면
-    if (selS && pointInQuad(p, selS.corners)) return { surfaceId: selS.id, corner: -1 };
+    if (selS && pointInQuad(p, surfaceOutline(selS))) return { surfaceId: selS.id, corner: -1 };
     for (let k = list.length - 1; k >= 0; k--) {
-      if (list[k].enabled && pointInQuad(p, list[k].corners)) return { surfaceId: list[k].id, corner: -1 };
+      if (list[k].enabled && pointInQuad(p, surfaceOutline(list[k]))) return { surfaceId: list[k].id, corner: -1 };
     }
     return null;
   }
@@ -399,7 +410,7 @@ export class Editor {
   // 꼭짓점 넣기: after 번 꼭짓점과 다음 꼭짓점 사이(가운데 또는 at 위치). after < 0 이면 가장 긴 변에.
   _insertPoint(s, after, at = null) {
     const n = s.corners.length;
-    if (n >= MAX_POINTS) return;
+    if (n >= MAX_POINTS || s.shape === 'ellipse') return;
     let k = after;
     if (k < 0) {
       let best = 0, bl = -1;
@@ -420,7 +431,7 @@ export class Editor {
   }
 
   _removePoint(s, corner) {
-    if (s.corners.length <= MIN_POINTS) return; // 삼각형보다 줄일 수 없음
+    if (s.corners.length <= MIN_POINTS || s.shape === 'ellipse') return; // 삼각형보다 줄일 수 없음, 원은 4개 고정
     this.store.update((draft) => {
       const t = draft.surfaces.find((x) => x.id === s.id);
       if (t && t.corners.length > MIN_POINTS) t.corners.splice(corner, 1);
@@ -437,6 +448,7 @@ export class Editor {
     const list = this._enabledSurfaces(st);
     const order = [...list].sort((a, b) => (b.id === this.sel.surfaceId) - (a.id === this.sel.surfaceId));
     for (const s of order) {
+      if (s.shape === 'ellipse') continue;
       const n = s.corners.length;
       let best = -1, bd = EDGE_HIT, bt = 0;
       for (let i = 0; i < n; i++) {
@@ -492,16 +504,20 @@ export class Editor {
       const valid = surfaceValid(pts);
       const isSel = s.id === selId;
       const hov = this.hover && this.hover.startsWith(s.id + ':');
-      const poly = pts.map((p) => f1(p[0]) + ',' + f1(p[1])).join(' ');
+      const ellipse = s.shape === 'ellipse' && pts.length === 4;
+      const outline = ellipse ? surfaceOutline(s).map(P) : pts;
+      const poly = outline.map((p) => f1(p[0]) + ',' + f1(p[1])).join(' ');
       const stroke = isSel ? ACCENT : !valid ? BAD : hov ? 'rgba(255,255,255,0.85)' : 'rgba(255,255,255,0.5)';
       const dash = !s.enabled ? ` stroke-dasharray="${f1(6 * u)} ${f1(4 * u)}"` : !valid ? ` stroke-dasharray="${f1(3 * u)} ${f1(3 * u)}"` : '';
       const part = `<polygon points="${poly}" fill="${isSel ? 'rgba(255,176,32,0.08)' : 'none'}" stroke="${stroke}" stroke-width="${f1((isSel ? 2 : 1.25) * u)}" stroke-linejoin="round"${dash}/>`;
-      const cx = pts.reduce((a, p) => a + p[0], 0) / pts.length, cy = pts.reduce((a, p) => a + p[1], 0) / pts.length;
+      const cx = outline.reduce((a, p) => a + p[0], 0) / outline.length, cy = outline.reduce((a, p) => a + p[1], 0) / outline.length;
       const label = `<text x="${f1(cx)}" y="${f1(cy)}" font-size="${f1(fs)}" font-family='${FONT}' font-weight="600" text-anchor="middle" dominant-baseline="central" fill="${isSel ? ACCENT : '#fff'}" fill-opacity="${isSel ? 1 : 0.85}" stroke="#000" stroke-opacity="0.75" stroke-width="${f1(3 * u)}" paint-order="stroke" stroke-linejoin="round">${esc(s.name)}${valid ? '' : ' ⚠'}</text>`;
       // 프로젝터 화면에서는 면 이름 글자를 빼서 격자만 깨끗하게 보이게 (선택한 면은 위쪽 안내 막대에 이름이 나옴)
       const showLabel = this.role !== 'output';
       if (isSel) {
         selPart = part;
+        // 원: 맞추는 바깥 사각형을 점선으로
+        if (ellipse) selPart += `<polygon points="${pts.map((q) => f1(q[0]) + ',' + f1(q[1])).join(' ')}" fill="none" stroke="${ACCENT}" stroke-opacity="0.55" stroke-width="${f1(1 * u)}" stroke-dasharray="${f1(4 * u)} ${f1(3 * u)}"/>`;
         selPart += this._selDecor(s, pts, u);
         if (showLabel) labels += label;
       } else {

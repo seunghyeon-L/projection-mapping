@@ -170,3 +170,29 @@ export function surfaceValid(px) {
   if (px.length === 4) return isConvexQuad(px) && Math.abs(quadArea(px)) > 4;
   return Math.abs(quadArea(px)) > 4 && !selfIntersects(px);
 }
+
+// ───────── 원(타원) 면 ─────────
+// 원 면은 꼭짓점 4개(원근 사각형) 안에 꽉 차는 타원. 사각형을 원근으로 맞추면 원도 같이 기울어진다.
+export const ELLIPSE_STEPS = 48;
+const UNIT_SQ4 = [[0, 0], [1, 0], [1, 1], [0, 1]];
+
+// 단위 정사각형 안의 원 (0..1), 맨 위에서 시계 방향
+export function unitCircle(n = ELLIPSE_STEPS) {
+  return Array.from({ length: n }, (_, i) => {
+    const a = -Math.PI / 2 + (i * 2 * Math.PI) / n;
+    return [0.5 + 0.5 * Math.cos(a), 0.5 + 0.5 * Math.sin(a)];
+  });
+}
+
+// 사각형 네 꼭짓점 → 그 안의 타원 둘레 점들 (같은 좌표계). 퇴화하면 네 꼭짓점 그대로.
+export function ellipsePoints(quad, n = ELLIPSE_STEPS) {
+  const H = solveHomography(UNIT_SQ4, quad);
+  if (!H) return quad.map(([x, y]) => [x, y]);
+  return unitCircle(n).map((p) => applyH(H, p));
+}
+
+// 면의 실제 모양 (원이면 타원 둘레 점, 아니면 꼭짓점)
+export function surfaceOutline(s, n = ELLIPSE_STEPS) {
+  if (s && s.shape === 'ellipse' && Array.isArray(s.corners) && s.corners.length === 4) return ellipsePoints(s.corners, n);
+  return s && Array.isArray(s.corners) ? s.corners : [];
+}

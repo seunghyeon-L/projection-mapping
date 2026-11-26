@@ -1,0 +1,48 @@
+<!doctype html>
+<!-- 고양이 마녀 스프라이트 확인: 걷기 → 멈춰서 마법 쏘기 → 다시 걷기. ?t=초 로 한 순간을 고정해 볼 수 있다 -->
+<meta charset="utf-8">
+<title>고양이 마녀 스프라이트</title>
+<style>
+  body{margin:0;background:#000;color:#ddd;font:14px/1.6 "Malgun Gothic",sans-serif;padding:16px}
+  canvas{display:block;background:#000;max-width:100%} .row{display:flex;gap:16px;flex-wrap:wrap;margin-top:14px;align-items:flex-end}
+  figure{margin:0;color:#aaa;text-align:center} h1{font-size:18px;margin:0 0 8px} p{margin:0 0 10px;color:#aaa}
+</style>
+<h1>고양이 마녀 스프라이트</h1>
+<p>위: 걸어가다 멈춰서 마법을 쏘고 다시 걷는 흐름. 아래: 걷기와 마법 쏘기를 따로 반복.</p>
+<canvas id="stage" width="1600" height="520"></canvas>
+<div class="row">
+  <figure><canvas id="cWalk" width="560" height="440"></canvas>걷기 (8프레임: 원화 4 + 중간 4)</figure>
+  <figure><canvas id="cCast" width="560" height="440"></canvas>마법 쏘기 (10프레임: 3·4·5번째가 스미어)</figure>
+</div>
+<script>
+const B = '_sian/halloween/';
+const FIX = new URLSearchParams(location.search).get('t');
+const load = (s) => new Promise((r) => { const i = new Image(); i.onload = () => r(i); i.src = B + s; });
+(async () => {
+  const meta = await (await fetch(B + 'cat.json')).json();
+  const [FW, FH] = meta.frame, [AX, AY] = meta.anchor;
+  const walk = await load(meta.walk.file), cast = await load(meta.cast.file);
+  const hold = meta.cast.hold, castLen = hold.reduce((a, b) => a + b, 0);
+  const castFrame = (u) => { let acc = 0; for (let i = 0; i < hold.length; i++) { acc += hold[i]; if (u < acc) return i; } return hold.length - 1; };
+  // 고양이 한 장 그리기: (x, y) = 두 발 사이 바닥. flip 이면 왼쪽을 봄
+  function draw(c, sheet, frame, x, y, scale = 1, flip = false) {
+    c.save(); c.translate(x, y); c.scale(flip ? -scale : scale, scale);
+    c.drawImage(sheet, frame * FW, 0, FW, FH, -AX, -AY, FW, FH); c.restore();
+  }
+  const st = document.getElementById('stage').getContext('2d'), w = document.getElementById('cWalk').getContext('2d'), k = document.getElementById('cCast').getContext('2d');
+  const WALK_T = 4.2, LOOP = WALK_T + castLen + 0.4 + WALK_T;         // 걷기 → 쏘기 → 걷기
+  function frame(now) {
+    const t = FIX != null ? +FIX : now / 1000;
+    const fps = meta.walk.fps, wf = Math.floor(t * fps) % meta.walk.frames;
+    w.clearRect(0, 0, FW, FH); draw(w, walk, wf, AX, AY);
+    k.clearRect(0, 0, FW, FH); draw(k, cast, castFrame(t % (castLen + 0.6)), AX, AY);
+    st.clearRect(0, 0, 1600, 520);
+    const u = t % LOOP, y = 470, sp = 150;                          // 초당 150픽셀
+    if (u < WALK_T) draw(st, walk, wf, 120 + u * sp, y - 6 * Math.abs(Math.sin(t * fps * Math.PI / 2)));
+    else if (u < WALK_T + castLen + 0.4) draw(st, cast, castFrame(u - WALK_T), 120 + WALK_T * sp, y);
+    else draw(st, walk, wf, 120 + (u - castLen - 0.4) * sp, y - 6 * Math.abs(Math.sin(t * fps * Math.PI / 2)));
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>

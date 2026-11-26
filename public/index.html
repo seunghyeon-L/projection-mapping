@@ -47,6 +47,13 @@
   <main class="app">
     <!-- 왼쪽: 면 -->
     <aside class="panel left">
+      <!-- 레이어: 위에 있는 레이어의 면이 아래 레이어를 가린다. 레이어마다 재생 목록을 따르거나 장면 하나 고정 -->
+      <div class="panel-head">
+        <h2>레이어</h2><span id="layerCount" class="count"></span>
+        <span class="grow"></span>
+        <button id="btnAddLayer" type="button" class="btn ghost sm" data-icon="plus" title="새 레이어를 맨 위에 추가 — 새로 만드는 면이 이 레이어로 들어가요">레이어 추가</button>
+      </div>
+      <div id="layerList" class="layer-list"></div>
       <div class="panel-head">
         <h2>면</h2><span id="surfCount" class="count"></span>
       </div>
@@ -56,9 +63,29 @@
         <button id="btnAddFace" type="button" class="btn" data-icon="quad" title="사각형 면 하나를 가운데에 추가 (원근 맞춤)">사각형</button>
         <button id="btnAddTri" type="button" class="btn" data-icon="tri" title="삼각형 면 하나를 가운데에 추가">삼각형</button>
         <button id="btnAddPoly" type="button" class="btn" data-icon="poly" title="육각형 면을 추가 — 변을 더블클릭하거나 + 키로 꼭짓점 추가, Delete 로 삭제">다각형</button>
+        <button id="btnAddCircle" type="button" class="btn" data-icon="circle" title="원 면을 추가 (풍선·공·둥근 물체) — 바깥 사각형 꼭짓점 4개를 끌어 맞추면 원근도 같이 맞아요">원</button>
       </div>
-      <div class="col-head" aria-hidden="true"><span>#</span><span>이름</span><span>면 종류</span><span>박스</span><span></span><span></span></div>
+      <div class="col-head" aria-hidden="true" title="위쪽 줄일수록 앞에 그려져요. 번호를 끌어서 순서를 바꿔요."><span>#</span><span>이름</span><span>면 종류</span><span>박스</span><span></span><span></span></div>
       <div id="surfList" class="surf-list"></div>
+      <!-- 선택한 면: 레이어 · 모양 -->
+      <div id="selBox" class="size-box" hidden>
+        <div class="sb-head"><b>선택한 면</b><span id="selName"></span></div>
+        <div class="sb-row">
+          <label>레이어 <select id="selLayer" class="inp wide" title="이 면이 들어갈 레이어"></select></label>
+          <label>모양 <select id="selShape" class="inp" title="원은 꼭짓점 4개인 면에서만 — 바깥 사각형 안에 꽉 찬 원">
+            <option value="poly">꼭짓점대로</option>
+            <option value="ellipse">원</option>
+          </select></label>
+        </div>
+        <!-- 같은 레이어 안에서 겹친 면의 앞뒤 순서 -->
+        <div class="sb-row order-row">
+          <span class="order-label">겹침 순서 <b id="selOrder"></b></span>
+          <button id="ordBack" type="button" class="btn ghost" title="같은 레이어에서 맨 뒤로">맨 뒤</button>
+          <button id="ordDown" type="button" class="btn" title="한 칸 뒤로 (다른 면에 가려짐)">뒤로</button>
+          <button id="ordUp" type="button" class="btn" title="한 칸 앞으로 (다른 면을 가림)">앞으로</button>
+          <button id="ordFront" type="button" class="btn ghost" title="같은 레이어에서 맨 앞으로">맨 앞</button>
+        </div>
+      </div>
       <!-- 선택한 면의 실제 크기: 여러 면에 이어 붙인 영상이 늘어나지 않게 -->
       <div id="sizeBox" class="size-box" hidden>
         <div class="sb-head"><b>실제 크기</b><span id="sizeName"></span></div>

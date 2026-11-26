@@ -1,0 +1,55 @@
+<!doctype html>
+<!-- 개발용: 풍선 쇼 캐릭터를 크게 늘어놓고 원본과 대조한다.  /_dev.html?k=eye&n=8&size=340&t0=12&dt=0.7&i=4 -->
+<meta charset="utf-8">
+<title>캐릭터 확대</title>
+<style>body{margin:0;background:#000;color:#ff0;font:12px sans-serif}#g{display:flex;flex-wrap:wrap;gap:6px;padding:6px}figure{margin:0;position:relative}figcaption{position:absolute;left:4px;top:2px}</style>
+<div id="g"></div>
+<script type="module">
+import { drawCharacter } from './js/effects/balloon.js';
+const q = new URLSearchParams(location.search);
+const kinds = (q.get('k') || 'eye,ring,swirl,liquid,slime,peek,face').split(',');
+const n = +(q.get('n') || 6), size = +(q.get('size') || 220), t0 = +(q.get('t0') || 12), dt = +(q.get('dt') || 0.7);
+const i0 = q.has('i') ? +q.get('i') : null;
+const g = document.getElementById('g');
+// 배경 효과 보기: ?fx=drip,room,window&w=360&h=300&n=4&t0=3&dt=2
+if (q.has('fx')) {
+  const { EFFECT_MAP, withDefaults } = await import('./js/effects/index.js');
+  const W = +(q.get('w') || 360), H = +(q.get('h') || 300);
+  for (const id of q.get('fx').split(',')) {
+    const eff = EFFECT_MAP[id];
+    for (let k = 0; k < n; k++) {
+      const t = t0 + k * dt;
+      const c = document.createElement('canvas');
+      c.width = W; c.height = H;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+      eff.draw({ ctx, w: W, h: H, t, dur: 30, params: withDefaults(eff, JSON.parse(q.get('p') || '{}')), palette: ['#ff2fb3', '#26e7ff', '#8f5bff'],
+        surface: { id: 's' + (q.get('sid') || k) }, i: 0, n: 1, bounds: { minX: 0, minY: 0, maxX: 1, maxY: 1 }, uvToOut: (u, v) => [u, v], face: 'flat' });
+      const f = document.createElement('figure');
+      const cap = document.createElement('figcaption');
+      cap.textContent = `${id} t=${t.toFixed(1)}`;
+      f.append(c, cap);
+      g.append(f);
+    }
+  }
+  kinds.length = 0;
+}
+for (const kind of kinds) {
+  for (let k = 0; k < n; k++) {
+    const t = t0 + k * dt, i = i0 ?? 4;
+    const c = document.createElement('canvas');
+    c.width = c.height = size;
+    const ctx = c.getContext('2d');
+    ctx.translate(size / 2, size / 2);
+    ctx.scale(size / 2, size / 2);
+    ctx.beginPath(); ctx.arc(0, 0, 1, 0, Math.PI * 2); ctx.clip();
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    drawCharacter(ctx, kind, t, i, t - 8);
+    const f = document.createElement('figure');
+    const cap = document.createElement('figcaption');
+    cap.textContent = `${kind} t=${t.toFixed(1)}`;
+    f.append(c, cap);
+    g.append(f);
+  }
+}
+</script>

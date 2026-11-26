@@ -1,0 +1,38 @@
+<!doctype html>
+<!-- Rive 걷기(cat.riv · CatWalk)를 1/60초마다 한 장씩 그려 8×6 격자 한 장으로 굽는다 (매핑 효과가 쓰는 cat_walk_rive.png).
+     굽는 건 tools: python C:/Users/lee60/rive-install/bake_walk.py -->
+<meta charset="utf-8">
+<canvas id="c" width="524" height="737"></canvas>
+<script src="vendor/rive/rive.js"></script>
+<script>
+rive.RuntimeLoader.setWasmUrl('vendor/rive/rive.wasm');
+(async () => {
+  try {
+    const rt = await rive.RuntimeLoader.awaitInstance();
+    const bytes = new Uint8Array(await (await fetch('_sian/halloween/cat.riv?v=' + Date.now())).arrayBuffer());
+    const file = await rt.load(bytes);
+    const ab = file.artboardByName('CatWalk');
+    const anim = new rt.LinearAnimationInstance(ab.animationByIndex(0), ab);
+    const cv = document.getElementById('c'), W = cv.width, H = cv.height;
+    const renderer = rt.makeRenderer(cv);
+    const N = 48, COLS = 8, ROWS = 6;
+    const out = document.createElement('canvas'); out.width = W * COLS; out.height = H * ROWS;
+    const oc = out.getContext('2d');
+    const once = () => new Promise((res) => rt.requestAnimationFrame(() => {
+      renderer.clear();
+      anim.apply(1); ab.advance(0);
+      renderer.save();
+      renderer.align(rt.Fit.contain, rt.Alignment.center, { minX: 0, minY: 0, maxX: W, maxY: H }, ab.bounds);
+      ab.draw(renderer); renderer.restore(); renderer.flush();
+      setTimeout(res, 0);
+    }));
+    anim.advance(0);
+    for (let i = 0; i < N; i++) {
+      await once();
+      oc.drawImage(cv, (i % COLS) * W, Math.floor(i / COLS) * H);
+      anim.advance(1 / 60);
+    }
+    window.__png = out.toDataURL('image/png');
+  } catch (e) { window.__err = String(e && e.stack || e); }
+})();
+</script>

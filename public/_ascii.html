@@ -1,0 +1,31 @@
+<!doctype html>
+<!-- 아스키 심해 시안: 실사 같은 그림을 문자로 바꿔 그린다. 아귀가 면을 찾아가 초롱 빛을 쏘면 그 면이 깨어난다.
+     면(구·사각형·삼각형)은 끌어서 옮길 수 있고, 아귀의 동선은 면이 있는 곳을 따라간다. -->
+<meta charset="utf-8">
+<title>아스키 심해 시안</title>
+<style>
+  body{margin:0;background:#000;color:#ddd;font:14px/1.6 "Malgun Gothic",sans-serif}
+  #bar{padding:10px 16px;display:flex;gap:14px;align-items:center;flex-wrap:wrap;background:#0d0d0d;border-bottom:1px solid #222}
+  #bar b{font-size:16px} button,select{background:#1b1b1b;color:#eee;border:1px solid #444;border-radius:6px;padding:5px 12px;font:inherit;cursor:pointer}
+  button.on{background:#0a5;border-color:#0c6}
+  #wrap{padding:12px 16px} canvas{width:100%;max-width:1600px;display:block;background:#000;cursor:grab}
+  p{margin:8px 16px;color:#aaa;max-width:70em}
+  body.show{overflow:hidden;cursor:none} body.show #bar,body.show p{display:none} body.show #wrap{padding:0;height:100vh;display:flex;align-items:center;justify-content:center}
+  body.show canvas{width:100vw;height:100vh;max-width:none;object-fit:contain;cursor:none}
+</style>
+<div id="bar">
+  <b>아스키 심해 시안</b>
+  <button id="bAscii" class="on">아스키로 보기</button>
+  <button id="bSrc">원본 그림 보기</button>
+  <label>글자 크기 <select id="cell"><option value="6">아주 작게</option><option value="8" selected>작게</option><option value="10">보통</option><option value="13">크게</option><option value="17">아주 크게</option></select></label>
+  <button id="bOutline" class="on">면 테두리 표시</button>
+  <a href="?show=1" target="_blank" style="color:#fd9">출력 화면 열기</a> <a href="?gallery=1" style="color:#9fd">구 모음 보기</a> <a href="?gallery=2" style="color:#9fd">사각형 모음 보기</a> <a href="?" style="color:#9fd">장면 보기</a>
+  <span id="info" style="color:#8c8"></span>
+</div>
+<div id="wrap"><canvas id="c" width="1600" height="900"></canvas></div>
+<p>벽 전체 장면이에요. 공기방울 넷(해파리·앵무조개·문어·빗해파리), 잠수정 창, 보물상자는 처음부터 벽에 있어요. 아귀가 빛을 쏘면 방울이 터져 생물이 풀려나고 상자가 열려요. <b>마우스로 끌어서 옮겨 보세요.</b> 아귀는 면이 어디에 있든 그쪽으로 헤엄쳐 가서 초롱 빛을 쏘고, 빛을 맞은 면이 깨어나요. 한 바퀴는 30초예요.</p>
+<script type="module">
+import { createDeepSea } from './js/deepsea/engine.js';
+// 조작 화면: 엔진이 스스로 돌며 그린다. 주소의 ?show=1 · ?gallery=1 · ?t=… 를 그대로 넘긴다
+window.__sea = createDeepSea({ canvas: document.getElementById('c'), ui: true, search: location.search, raf: (f) => requestAnimationFrame(f) });
+</script>

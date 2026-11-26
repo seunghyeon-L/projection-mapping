@@ -1,0 +1,27 @@
+<!doctype html>
+<!-- Rive 로 만든 고양이 마녀 걷기 확인. 재생 라이브러리는 vendor/rive 에 내려받아 둔 것을 쓴다 (인터넷 없이 동작) -->
+<meta charset="utf-8">
+<title>고양이 마녀 · Rive 걷기</title>
+<style>
+  body{margin:0;background:#000;color:#ddd;font:14px/1.6 "Malgun Gothic",sans-serif;padding:16px}
+  h1{font-size:18px;margin:0 0 8px} p{margin:0 0 10px;color:#aaa}
+  #lane{position:relative;height:420px;overflow:hidden;border-bottom:1px solid #222}
+  #cat{position:absolute;bottom:-34px;left:0;width:300px;height:422px}
+  .row{display:flex;gap:24px;align-items:flex-end;margin-top:16px}
+</style>
+<h1>고양이 마녀 · Rive 걷기</h1>
+<p>Rive에서 부위(머리·몸·다리 둘·꼬리)를 나눠 움직인 걷기예요. <span id="st">불러오는 중…</span></p>
+<div id="lane"><canvas id="cat" width="600" height="844"></canvas></div>
+<div class="row"><canvas id="big" width="1048" height="1474" style="width:524px;height:737px"></canvas></div>
+<script src="vendor/rive/rive.js"></script>
+<script>
+rive.RuntimeLoader.setWasmUrl('vendor/rive/rive.wasm');
+const st = document.getElementById('st');
+const mk = (canvas) => new rive.Rive({ src: '_sian/halloween/cat.riv?v=' + Date.now(), canvas, artboard: 'CatWalk', stateMachines: 'State Machine 1', autoplay: true,
+  layout: new rive.Layout({ fit: rive.Fit.Contain }),
+  onLoad: () => { st.textContent = '불러옴'; window.__ok = (window.__ok || 0) + 1; }, onLoadError: (e) => { st.textContent = '실패: ' + JSON.stringify(e); window.__err = e; } });
+window.__a = mk(document.getElementById('cat')); window.__b = mk(document.getElementById('big'));
+// 오른쪽으로 걸어가다 끝에서 처음으로
+const el = document.getElementById('cat');
+(function move(now) { const w = document.getElementById('lane').clientWidth + 300; el.style.left = (((now / 1000) * 130) % w - 280) + 'px'; requestAnimationFrame(move); })(0);
+</script>
