@@ -396,7 +396,9 @@ await test('레이어: 정규화 · 쌓는 순서 · 레이어별 묶음', async
 await test('풍선 쇼: 풍선별 캐릭터 지정 (params.chars)', async () => {
   const { default: balloon } = await import('../public/js/effects/balloon.js');
   assert.equal(balloon.perSurface.key, 'chars');
-  assert.ok(balloon.perSurface.filter({ shape: 'ellipse' }) && !balloon.perSurface.filter({}));
+  // 원(풍선)과 상자 면(할로윈 상자 · 파이프)을 고를 수 있고, 비워 두는 윗면은 표에 없음
+  assert.ok(balloon.perSurface.filter({ shape: 'ellipse' }) && balloon.perSurface.filter({ face: 'left' }) && !balloon.perSurface.filter({ face: 'top' }));
+  assert.ok(balloon.perSurface.options.some((o) => o.value === 'pipe') && balloon.perSurface.options.some((o) => o.value === 'box_chase'));
   // 그리기 호출을 세는 가짜 컨텍스트
   const run = (chars, t = 15) => {
     let fills = 0, calls = 0;

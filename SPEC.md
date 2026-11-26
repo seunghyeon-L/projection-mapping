@@ -260,7 +260,7 @@ Triangle / polygon faces: `surface.corners` may hold 3–16 points. 4 points = p
 Other counts: the renderer draws effects on the axis-aligned bounding box of the points (`surfaceFrame`) and clips the
 surface canvas with CSS `clip-path: polygon(...)` (`ls.shape`, 0..1 in the frame). Surface effects receive `f.corners` = frame
 and `f.shape` = polygon in canvas px (null for quads); global effects get the real polygon in `f.surfaces[i].corners`.
-Editor: no automatic magnet — snap only while Alt is held during a drag, or with `S` (selected corner → nearest other corner);
+Editor: automatic magnet while dragging (hold Alt to disable), plus `S` (selected corner → nearest other corner);
 edge double-click / `+` inserts a point, Delete removes one (min 3).
 
 Circles: `surface.shape === 'ellipse'` (4 corners only). The renderer keeps the 4-corner frame and homography, clips the

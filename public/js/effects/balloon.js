@@ -7,6 +7,10 @@
 // 원 면(shape 'ellipse') = 풍선, 그 밖의 면 = 벽. 순서는 레이어 안 면 순서(f.i). 장면 길이 23초쯤 권장.
 // 색은 쇼 고유의 색(형광 분홍·흰색·라임·노랑)을 쓴다 — 팔레트와 무관.
 import { TAU, clamp, lerp, smoother, smoothstep, mix, css, rgb, readParams, hash, WHITE, BLACK } from './_shared.js';
+import { drawChaseBox, drawBoxGrid, boxStyle, bandSeg, BOX_CHOICES, setBoxTheme } from './hwbox.js';
+import { drawBandFace, drawPipe, drawFall } from './hwflow.js';
+import { drawChimney } from './hwsanta.js';
+import { drawSpiralFace, drawSpiralTop } from './hwspiral.js';
 
 export const PARAMS = [
   { key: 'step', label: '풍선 사이 간격(초)', type: 'range', min: 0.15, max: 1.5, step: 0.05, default: 0.45 },
@@ -38,7 +42,7 @@ export const CHOICES = [
   { value: 'globe', label: '겨울 · 스노우글로브' },
   { value: 'flake', label: '겨울 · 눈 결정' },
   { value: 'candy', label: '겨울 · 박하사탕' },
-  { value: 'snowman', label: '겨울 · 눈사람 얼굴' },
+  { value: 'snowman', label: '겨울 · 눈사람' },
   { value: 'ornament', label: '겨울 · 트리 장식' },
   { value: 'grid', label: '격자 그대로' },
   { value: 'off', label: '꺼짐' },
@@ -49,6 +53,7 @@ const BOIL = 5; // 손그림 선이 꿈틀거리는 속도 (초당 그림 수)
 
 const isBalloon = (f) => !!(f.surface && f.surface.shape === 'ellipse');
 const SWAP_GAP = 1.1;                         // 바뀌는 간격 = step × 이 값
+const FLOW_GAP = 1.3;                         // 할로윈 상자: 흐름 순서 한 단계 사이(초) — 슬라임 폭포가 쏟아지는 시간(1.6초)과 맞물림
 const wallOffAt = (p) => p.swapAt + 4.0;      // 벽 격자가 꺼지는 때
 
 // 바뀌는 차례: 켜진 차례와 다르게 섞음 (같은 n 이면 늘 같은 순서)
@@ -65,15 +70,15 @@ export default {
   params: PARAMS,
   // 조작 화면이 면마다 고르는 표를 만든다: params[key][면 id] = value
   perSurface: {
-    key: 'chars', label: '풍선별 캐릭터', hint: '자동 = 면 순서대로', empty: '원 면(풍선)이 없어요. 왼쪽에서 "원"으로 추가하세요.',
-    options: CHOICES,
-    filter: (s) => !!s && s.shape === 'ellipse',
+    key: 'chars', label: '면별 캐릭터 · 상자', hint: '자동 = 원은 면 순서대로, 상자는 가장 큰 박스가 고양이와 쥐, 나머지는 크기 순으로 호박 · 슬라임 · 마녀 띠, 길쭉한 면은 파이프', empty: '면이 없어요. 왼쪽에서 "원"이나 "박스 추가"로 넣으세요.',
+    options: [...CHOICES, ...BOX_CHOICES],
+    filter: (s) => !!s && s.face !== 'top',
   },
   draw(f) {
     const p = readParams(PARAMS, f.params);
     if (!(f.w > 2 && f.h > 2)) return;
     if (isBalloon(f)) drawBalloon(f, p);
-    else drawWall(f, p);
+    else drawBoxFace(f, p);          // 사각형 = 할로윈 / 크리스마스 상자 (테마에 따라 그림·색이 바뀜)
   },
 };
 
@@ -584,6 +589,37 @@ export function drawCharacter(ctx, kind, t, i, age) {
   }
 }
 
+/* ───────────────────────── 할로윈 상자 면 ─────────────────────────
+   '바뀌는 때 0초'면 처음부터 상자 속 고양이·쥐. 아니면 풍선처럼 격자로 켜졌다가 번쩍이며 바뀐다. */
+function drawBoxFace(f, p) {
+  const { ctx, w, h, t } = f;
+  const i = Math.max(0, f.i | 0), n = Math.max(1, f.n | 0);
+  const TH = setBoxTheme(p.theme);
+  const style = boxStyle(f, p.chars);
+  // 삼각 나선 기둥의 위 삼각형은 그림(큰 눈 / 박하사탕), 다른 상자의 윗면은 비워 둠
+  const triTop = style.kind === 'spiral' && ((f.surface && f.surface.corners && f.surface.corners.length === 3) || f.face === 'top');
+  if (f.face === 'top' && !triTop) return;
+  const draw = (age) => {
+    if (style.kind === 'spiral') { if (triTop) drawSpiralTop(f, p.theme, age); else drawSpiralFace(f, bandSeg(f), p.theme, age); }
+    else if (style.kind === 'pipe') drawPipe(f, style.pal, age);
+    else if (style.kind === 'fall') drawFall(f, bandSeg(f), age, p.theme);
+    else if (style.kind === 'chimney') drawChimney(f, bandSeg(f), age);
+    else if (style.kind === 'band') drawBandFace(f, bandSeg(f), style.pal, age);
+    else drawChaseBox(f, age);
+  };
+  if (p.swapAt <= 0) { draw(99); return; }
+  // 격자 → 효과로 바뀌는 차례: 릴스(8.2~10.5초)처럼 액체가 위에서 내려오는 순서
+  //   기둥 슬라임 폭포 → 슬라임 띠(위 상자) → 고양이와 쥐(큰 상자) → 호박 · 마녀 띠(옆 상자)
+  //   (크리스마스: 기둥 눈 → 트리 띠(위 상자) → 고양이와 쥐 → 사탕 · 눈 띠)
+  const stage = style.kind === 'fall' || style.kind === 'pipe' || style.kind === 'spiral' ? 0 : style.kind === 'chimney' ? 1
+    : style.kind === 'band' ? ({ [TH.bands[1]]: 1, [TH.bands[0]]: 3, [TH.bands[2]]: 4 }[style.pal] ?? 3) : 2;
+  const sw = p.swapAt + stage * FLOW_GAP;
+  if (t < sw) { if (style.kind === 'chase' && t >= 0.1 + i * p.step && drawBoxGrid(f)) return; drawWall(f, { ...p, stem: false, wallAt: Math.min(p.wallAt, 0.1 + i * p.step) }); return; }
+  draw(t - sw);
+  const flash = Math.exp(-(t - sw) / 0.14);
+  if (flash > 0.01) { ctx.fillStyle = css(WHITE, 0.9 * flash); ctx.fillRect(0, 0, w, h); }
+}
+
 /* ───────────────────────── 벽 ───────────────────────── */
 export function drawWall(f, p) {
   const { ctx, w, h, t } = f;
@@ -676,6 +712,128 @@ export function drawWall(f, p) {
 const CREAM = [255, 244, 222], XRED = [228, 38, 50], XGREEN = [20, 152, 92], PINE = [12, 112, 72];
 const GOLD = [255, 198, 56], NAVY = [26, 52, 118], TEAL = [30, 138, 178], ICE = [176, 214, 240];
 const CARROT = [255, 138, 36], BLUSH = [255, 150, 165], LINE = [38, 20, 36], SNOWSHADE = [186, 212, 238];
+
+// 눈사람 얼빡 그림 속 두 눈 [중심 x, 중심 y, 가로 반지름, 세로 반지름] — 원(반지름 1) 좌표. snowface_raw.png 에서 재서 맞춤
+const SNOWFACE_EYES = [[-0.43, -0.24, 0.27, 0.23], [0.54, -0.33, 0.26, 0.25]];
+// 눈사람 얼굴 텍스처: 그림 + 깜빡이는 눈꺼풀 (평면 512×512, 원 좌표 → px = 256 + x·256)
+let sfCanvas = null;
+function snowfaceTex(im, b) {
+  if (!sfCanvas) { sfCanvas = document.createElement('canvas'); sfCanvas.width = sfCanvas.height = 512; }
+  const c = sfCanvas.getContext('2d');
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.clearRect(0, 0, 512, 512);
+  c.drawImage(im, 0, 0, 512, 512);
+  if (b > 0.02) {
+    c.setTransform(256, 0, 0, 256, 256, 256);              // 원 좌표(−1..1)로
+    for (const [X, Y, RX, RY] of SNOWFACE_EYES) {
+      c.save();
+      c.beginPath(); c.ellipse(X, Y, RX * 1.08, RY * 1.08, 0, 0, TAU); c.clip();
+      c.fillStyle = '#ffffff';
+      c.fillRect(X - RX * 1.2, Y - RY * 1.2, RX * 2.4, RY * 2.4 * b);
+      c.restore();
+      if (b > 0.5) {
+        c.beginPath(); c.ellipse(X, Y + RY * 0.1, RX * 0.8, RY * 0.35, 0, 0.15, Math.PI - 0.15);
+        c.strokeStyle = '#120a14'; c.lineWidth = 0.035; c.lineCap = 'round'; c.stroke();
+      }
+    }
+  }
+  return sfCanvas;
+}
+// 평면 원 그림(텍스처)을 단위 구의 앞쪽에 감아 그린다.
+//   텍스처 중심 = 구의 극, 텍스처 가장자리 = 극에서 SPHERE_SPAN 라디안. 극은 화면에서 (lx, ly) 쪽으로 기울고, roll 만큼 돈다.
+const SPHERE_SPAN = 1.22, SPH_RINGS = 12, SPH_SEGS = 28;
+function sphereTexture(ctx, tex, lx, ly, roll) {
+  // 극 방향 P 와, z축을 P 로 돌리는 회전 (로드리게스)
+  const P = dirOf(lx, ly);
+  const kx = -P[1], ky = P[0], kl = Math.hypot(kx, ky);
+  const ang = Math.acos(Math.max(-1, Math.min(1, P[2])));
+  const ux = kl > 1e-9 ? kx / kl : 1, uy = kl > 1e-9 ? ky / kl : 0;
+  const co = Math.cos(ang), si = Math.sin(ang);
+  const rot = ([x, y, z]) => {                              // 축 (ux, uy, 0) 둘레로 ang
+    const d = ux * x + uy * y;
+    return [x * co + (uy * z) * si + ux * d * (1 - co), y * co + (-ux * z) * si + uy * d * (1 - co), z * co + (ux * y - uy * x) * si];
+  };
+  const S = tex.width / 2;
+  const pt = (q, a) => {                                    // 텍스처 반지름 q(0..1), 방위 a → [화면 x, y, z, 텍스처 px x, y]
+    const rho = q * SPHERE_SPAN, ca = Math.cos(a + roll), sa = Math.sin(a + roll);
+    const v = rot([Math.sin(rho) * ca, Math.sin(rho) * sa, Math.cos(rho)]);
+    return [v[0], v[1], v[2], S + q * Math.cos(a) * S, S + q * Math.sin(a) * S];
+  };
+  const rings = [];
+  for (let r = 0; r <= SPH_RINGS; r++) {
+    const row = [];
+    for (let k = 0; k <= SPH_SEGS; k++) row.push(pt(r / SPH_RINGS, (k / SPH_SEGS) * TAU));
+    rings.push(row);
+  }
+  for (let r = 0; r < SPH_RINGS; r++) {
+    for (let k = 0; k < SPH_SEGS; k++) {
+      const a = rings[r][k], b = rings[r][k + 1], c = rings[r + 1][k + 1], d = rings[r + 1][k];
+      if (a[2] < 0 && b[2] < 0 && c[2] < 0 && d[2] < 0) continue;   // 뒤로 넘어간 조각
+      texTri(ctx, tex, a, b, c);
+      texTri(ctx, tex, a, c, d);
+    }
+  }
+}
+// 텍스처 삼각형 하나를 화면 삼각형으로 (이음매가 안 보이게 살짝 넓혀 자름)
+function texTri(ctx, tex, p0, p1, p2) {
+  const [x0, y0, , u0, v0] = p0, [x1, y1, , u1, v1] = p1, [x2, y2, , u2, v2] = p2;
+  const den = (u1 - u0) * (v2 - v0) - (u2 - u0) * (v1 - v0);
+  if (Math.abs(den) < 1e-9) return;
+  const a = ((x1 - x0) * (v2 - v0) - (x2 - x0) * (v1 - v0)) / den;
+  const b = ((y1 - y0) * (v2 - v0) - (y2 - y0) * (v1 - v0)) / den;
+  const c = ((x2 - x0) * (u1 - u0) - (x1 - x0) * (u2 - u0)) / den;
+  const d = ((y2 - y0) * (u1 - u0) - (y1 - y0) * (u2 - u0)) / den;
+  const e = x0 - a * u0 - c * v0, f = y0 - b * u0 - d * v0;
+  const mx = (x0 + x1 + x2) / 3, my = (y0 + y1 + y2) / 3, g = 1.06;
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(mx + (x0 - mx) * g, my + (y0 - my) * g);
+  ctx.lineTo(mx + (x1 - mx) * g, my + (y1 - my) * g);
+  ctx.lineTo(mx + (x2 - mx) * g, my + (y2 - my) * g);
+  ctx.closePath();
+  ctx.clip();
+  ctx.transform(a, b, c, d, e, f);
+  ctx.drawImage(tex, 0, 0);
+  ctx.restore();
+}
+// 공 입체감: 왼쪽 위 하이라이트 + 가장자리·오른쪽 아래로 푸른 그늘
+function sphereShade(ctx) {
+  const sh = ctx.createRadialGradient(-0.3, -0.35, 0.1, 0, 0, 1.02);
+  sh.addColorStop(0, 'rgba(255,255,255,0.28)');
+  sh.addColorStop(0.5, 'rgba(255,255,255,0)');
+  sh.addColorStop(0.82, 'rgba(70,100,170,0.12)');
+  sh.addColorStop(1, 'rgba(40,60,130,0.55)');
+  ctx.fillStyle = sh;
+  ctx.fillRect(-1.05, -1.05, 2.1, 2.1);
+  const hl = ctx.createRadialGradient(-0.42, -0.5, 0, -0.42, -0.5, 0.28);
+  hl.addColorStop(0, 'rgba(255,255,255,0.55)');
+  hl.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = hl;
+  ctx.fillRect(-1.05, -1.05, 2.1, 2.1);
+}
+
+// 겨울 캐릭터 그림 (public/_sian/winter/)
+const WPICS = {};
+function winterPic(name) {
+  if (typeof Image === 'undefined') return null;
+  let im = WPICS[name];
+  if (!im) { im = new Image(); im.src = '/_sian/winter/' + name; WPICS[name] = im; }
+  return im.complete && im.naturalWidth ? im : null;
+}
+
+// 블렌더 스노우글로브 영상 (640×640, 구가 화면을 꽉 채움, 소리 없음, 반복). 모든 스노우글로브 원이 한 영상을 함께 씀
+const GLOBE_SRC = '/_sian/snowglobe_loop.mp4';
+let globeVid = null;
+function globeVideo() {
+  if (typeof document === 'undefined') return null;          // 테스트(노드)
+  if (!globeVid) {
+    globeVid = document.createElement('video');
+    Object.assign(globeVid, { src: GLOBE_SRC, muted: true, loop: true, playsInline: true, autoplay: true, preload: 'auto' });
+    globeVid.play().catch(() => {});
+  }
+  if (globeVid.paused && globeVid.readyState >= 2) globeVid.play().catch(() => {});
+  return globeVid.readyState >= 2 && globeVid.videoWidth ? globeVid : null;
+}
 
 const norm3 = (v) => { const L = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / L, v[1] / L, v[2] / L]; };
 const dirOf = (x, y) => { const d = Math.hypot(x, y); if (d > 0.97) { x *= 0.97 / d; y *= 0.97 / d; } return [x, y, Math.sqrt(Math.max(0, 1 - x * x - y * y))]; };
@@ -957,6 +1115,20 @@ const WINTER = {
 
   /* 눈사람 얼굴: 얼굴만 공 가득 크게(광각으로 바짝 찍은 듯) — 이리저리 돌아본다. 파이 조각 눈 · 당근 코 · 숯 입 · 분홍 볼 */
   snowman(ctx, t, i, age, tq, look, blink, pop) {
+    // 제미나이로 뽑은 우리 눈사람 얼빡(snowface.png)을 구(공) 표면에 감아 그린다:
+    //   가장자리로 갈수록 눌려 보이고, 얼굴이 할로윈 눈알처럼 두리번거리며 공이 살짝 굴러가고, 빛·그늘로 입체감
+    const im = winterPic('snowface.png');
+    if (im) {
+      const tex = snowfaceTex(im, blinkOf(t, i));          // 깜빡임까지 그린 평면 얼굴 (512×512)
+      const lk = lookAt(t, i);
+      ctx.save();
+      ctx.scale(pop, pop);
+      fillAll(ctx, '#f4f8ff');                               // 얼굴 밖(옆·뒤쪽) 눈덩이
+      sphereTexture(ctx, tex, lk[0] * 0.32, lk[1] * 0.26, 0.04 * Math.sin(t * 1.7 + i));
+      sphereShade(ctx);
+      ctx.restore();
+      return;
+    }
     boilT = tq;
     const SNOW = [255, 251, 242];
     fillAll(ctx, css(SNOW));
@@ -1056,6 +1228,9 @@ const WINTER = {
 
   /* 스노우글로브: 유리 공 속 밤 풍경 — 눈 언덕, 층층이 전나무, 빨간 집과 굴뚝 연기, 초승달. 눈이 내리다 가끔 흔들린 듯 휘돈다 */
   globe(ctx, t, i, age, tq) {
+    // 블렌더에서 만든 스노우글로브 영상(8초 반복)이 준비되면 그걸 원 안에 꽉 채워 그린다. 아직 안 됐으면 아래 손그림 글로브
+    const v = globeVideo();
+    if (v) { ctx.drawImage(v, -1, -1, 2, 2); return; }
     boilT = tq;
     const g = ctx.createLinearGradient(0, -1, 0, 0.6);
     g.addColorStop(0, css(NAVY));

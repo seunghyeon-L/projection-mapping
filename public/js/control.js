@@ -402,6 +402,9 @@ function wireOutputWatch() {
       const m = e.data || {};
       if (m.type === 'hello') { ui.out = { at: performance.now(), fs: !!m.fs, w: +m.w || 0, h: +m.h || 0 }; checkOutput(); }
       else if (m.type === 'bye') { ui.out.at = 0; checkOutput(); }
+      // 출력 창에서 누른 Ctrl+Z / Ctrl+Shift+Z (기록은 이 창에 있음)
+      else if (m.type === 'undo') undo();
+      else if (m.type === 'redo') redo();
     };
     try { ch.postMessage({ type: 'ping' }); } catch { /* 무시 */ }
   }

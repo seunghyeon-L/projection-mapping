@@ -1,0 +1,25 @@
+<!doctype html>
+<!-- 개발용: 할로윈 상자(고양이·쥐)의 왼면·오른면을 펼쳐서(원근 없이) 나란히 그려 본다. ?t=초 로 고정 -->
+<meta charset="utf-8">
+<title>할로윈 상자 펼쳐 보기</title>
+<style>body{margin:0;background:#222;color:#aaa;font:12px sans-serif}canvas{margin:8px 0 0 0;background:#000}</style>
+<canvas id="L" width="360" height="360"></canvas><canvas id="R" width="360" height="360"></canvas><div id="i"></div>
+<script type="module">
+import { drawChaseBox } from './js/effects/hwbox.js';
+const q = new URLSearchParams(location.search), FIX = q.has('t') ? +q.get('t') : null, t0 = performance.now();
+// 실제 무대처럼 같은 박스의 두 면 (출력 화면 0..1 좌표) — 안쪽 직육면체는 이 두 면의 모양으로 계산된다
+const SL = { id: 'L', box: 1, face: 'left', corners: [[0.30, 0.16], [0.50, 0.24], [0.50, 0.92], [0.31, 0.84]] };
+const SR = { id: 'R', box: 1, face: 'right', corners: [[0.50, 0.24], [0.71, 0.15], [0.70, 0.83], [0.50, 0.92]] };
+const faces = [['L', SL, 0], ['R', SR, 1]];
+function frame(now) {
+  const t = FIX != null ? FIX : (now - t0) / 1000;
+  for (const [id, face, i] of faces) {
+    const cv = document.getElementById(id), ctx = cv.getContext('2d');
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height);
+    drawChaseBox({ ctx, w: cv.width, h: cv.height, t, face: face.face, surface: face, peers: [SL, SR], corners: face.corners, i, n: 2 }, 99);
+  }
+  document.getElementById('i').textContent = 't=' + t.toFixed(2);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>

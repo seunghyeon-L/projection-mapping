@@ -2,7 +2,7 @@
 // 컨테이너 위에 SVG 하나를 덮는다. 히트 판정은 JS 로 직접(요소들은 pointer-events:none) → 그림을 가리지 않음.
 //  · 모서리 핸들 드래그 = 그 모서리 이동, 면 안쪽 드래그 = 면 전체 이동
 //  · Shift = 미세(×0.25), ⌘/Ctrl = 겹친 모서리 함께 이동
-//  · 자석(다른 면 모서리에 딱 붙기)은 저절로 되지 않는다 — Alt(Option)를 누른 채 끌 때만, 또는 S 키로
+//  · 자석: 끌다가 다른 면 꼭짓점 가까이 가면 저절로 딱 붙는다. Alt(Option)를 누른 채 끌면 안 붙음. S 키로도 붙일 수 있다
 //  · 면은 삼각형·사각형·다각형(꼭짓점 3~16개): 변을 더블클릭하거나 + 키로 꼭짓점 추가, Delete 로 삭제
 //  · 원 면은 바깥 사각형 꼭짓점 4개로 맞춘다 (꼭짓점 추가·삭제 없음)
 //  · 레이어: 위 레이어의 면을 먼저 잡는다. 숨긴 레이어의 면은 보이지도 잡히지도 않는다(선택된 면 빼고)
@@ -16,7 +16,7 @@ const ACCENT = '#ffb020';
 const BAD = '#ff4d4d';
 const HIT_SEL = 14;   // 선택된 면 모서리 잡는 반경(px)
 const HIT_OTHER = 10; // 다른 면 모서리
-const SNAP = 10;      // Alt 를 누르고 끌 때 자석 반경(화면 px)
+const SNAP = 12;      // 끌 때 저절로 붙는 자석 반경(화면 px). Alt 를 누르면 꺼짐
 const SNAP_KEY = 40;  // S 키로 붙일 때 찾는 반경(출력 px)
 const EDGE_HIT = 9;   // 변 더블클릭으로 꼭짓점 넣을 때 변까지 거리(화면 px)
 const MOVE_THRESHOLD = 2; // 이만큼 움직여야 드래그로 봄(px)
@@ -281,7 +281,7 @@ export class Editor {
     if (d.corner >= 0) {
       const base = d.start[d.corner];
       let p = [base[0] + d.acc[0], base[1] + d.acc[1]];
-      if (d.alt) { // 자석: Alt(Option)를 누르고 있을 때만
+      if (!d.alt) { // 자석: 저절로 (Alt(Option)를 누르고 있으면 끔)
         let best = null, bd = SNAP;
         for (const q of others) { const dd = this._dpx(p, q, R); if (dd <= bd) { bd = dd; best = q; } }
         if (best) { p = [best[0], best[1]]; this.snapPt = p; }
@@ -289,7 +289,7 @@ export class Editor {
       corners = d.start.map((c, i) => (i === d.corner ? p : [c[0], c[1]]));
     } else {
       let dx = d.acc[0], dy = d.acc[1];
-      if (d.alt) {
+      if (!d.alt) {
         let best = null, bd = SNAP;
         for (const c of d.start) {
           const m = [c[0] + dx, c[1] + dy];

@@ -288,6 +288,7 @@ export function surfaceInfo(ctx, w, h, d, ls, L, media) {
     box: ls.box, boxIndex: ls.boxIndex, boxCount: L.boxCount,
     face: ls.face, center: ls.center, corners: ls.corners, uvToOut: ls.uvToOut,
     strip: ls.strip,
+    peers: L.surfaces,          // 같은 레이어의 면들 (같은 박스의 다른 면 모양이 필요한 효과용)
     // 삼각형·다각형 면이면 캔버스 px 로 된 모양 (테두리를 따라 그리는 효과용), 사각형이면 null
     shape: ls.shape ? ls.shape.map(([u, v]) => [u * w, v * h]) : null,
   };

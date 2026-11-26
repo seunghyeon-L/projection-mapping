@@ -179,6 +179,12 @@ showCursor();
 
 // ── 단축키 (한글 입력 상태에서도 동작하도록 e.code 사용) ──
 addEventListener('keydown', (e) => {
+  // 되돌리기 / 다시 실행: 기록은 조작 화면에 있으므로 조작 화면에 부탁한다 (같은 브라우저)
+  if ((e.metaKey || e.ctrlKey) && !e.altKey && (e.code === 'KeyZ' || e.code === 'KeyY')) {
+    e.preventDefault();
+    if (outChan) try { outChan.postMessage({ type: e.code === 'KeyY' || e.shiftKey ? 'redo' : 'undo', id: outId }); } catch { /* 무시 */ }
+    return;
+  }
   if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
   switch (e.code) {
     case 'KeyF':
