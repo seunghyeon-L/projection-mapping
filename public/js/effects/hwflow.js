@@ -4,7 +4,7 @@
 // 띠 그림·기둥 부품은 제미나이로 뽑은 할로윈 버전을 쓰고, 흐름·타일·파이프·슬라임 줄기는 코드로 그린다.
 // 같은 박스의 두 면은 한 줄로 이어 그리므로 모서리를 넘어 띠가 끊기지 않고 흐른다.
 import { smoother, css, mix } from './_shared.js';
-import { drawSantaPillar, chimneyLevel } from './hwsanta.js';
+import { drawSantaPillar, pillarGeo } from './hwsanta.js';
 
 const HW = '/_sian/halloween/box/', XM = '/_sian/winter/box/';
 const PICS = {};
@@ -127,7 +127,7 @@ export function drawFall(f, seg, age, theme = 'halloween') {
     ctx.save();
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, w, h);
-    if (seg) drawSantaPillar(ctx, w, h, t, seg, chimneyLevel(f, f.surface ? f.surface.box : null));
+    if (seg) drawSantaPillar(ctx, w, h, t, seg, pillarGeo(f, seg));
     ctx.restore();
     return;
   }
@@ -136,13 +136,15 @@ export function drawFall(f, seg, age, theme = 'halloween') {
   ctx.fillStyle = css([18, 6, 30]);
   ctx.fillRect(0, 0, w, h);
   if (!cap || !shaft || !base) { ctx.restore(); return; }
-  // 부품 높이 (면 너비에 맞춰 그림 비율대로)
-  const capH = w * cap.naturalHeight / cap.naturalWidth;      // 머리 + 흘러넘친 슬라임
+  // 부품 높이: 두 면짜리 기둥이면 두 면 평균 너비(면 높이 단위)로 재서 양쪽 면의 머리·벽돌·받침 높이를 같게 맞춤
+  //   (비스듬히 보여 좁아 보이는 면은 그림이 가로로만 줄어듦 = 실제 원근)
+  const U = seg && seg.W > seg.len + 1e-6 ? (seg.W / 2) * h : w;
+  const capH = U * cap.naturalHeight / cap.naturalWidth;      // 머리 + 흘러넘친 슬라임
   const capBody = capH * (X ? CAP_BODY_X : 0.47);            // 머리 돌 부분 (그 아래는 흘러내린 슬라임 / 고드름)
-  const baseH = w * base.naturalHeight / base.naturalWidth;
+  const baseH = U * base.naturalHeight / base.naturalWidth;
   const baseTop = h - baseH * 0.72;                           // 받침 위 슬라임이 고인 높이
   // 벽돌 몸통: 위아래로 이어 쌓기
-  const th = w * shaft.naturalHeight / shaft.naturalWidth;
+  const th = U * shaft.naturalHeight / shaft.naturalWidth;
   for (let y = capBody * 0.9; y < h; y += th) ctx.drawImage(shaft, 0, y, w, th + 1);
   // 슬라임 줄기 (머리 아래 → 받침): 면마다 2줄기, 굵기·위치는 면 번호로 정해짐
   const fill = Math.min(1, age / POUR);

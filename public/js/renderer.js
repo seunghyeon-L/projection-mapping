@@ -97,14 +97,39 @@ function makeCanvas(cls) {
 
 // ───────────────────────── 순수 도우미 (DOM 없음 — test/smoke.mjs 가 Node 에서 그대로 씀) ─────────────────────────
 
+// 다각형에서 앞뒤 꼭짓점을 잇는 선에 거의 붙은 꼭짓점을 뺀다 (꼭짓점 4개가 될 때까지만).
+// 벗어난 거리가 그 선 길이의 1.2% 이하(최소 2px)면 일직선으로 본다. 바뀐 게 없으면 원래 배열을 그대로 돌려줌.
+export function dropFlatPoints(pts, cw, ch) {
+  if (!Array.isArray(pts) || pts.length <= 4 || !(cw > 0 && ch > 0)) return pts;
+  let out = pts;
+  while (out.length > 4) {
+    let best = -1, bestR = Infinity;
+    for (let i = 0; i < out.length; i++) {
+      const a = out[(i + out.length - 1) % out.length], p = out[i], b = out[(i + 1) % out.length];
+      const ax = a[0] * cw, ay = a[1] * ch, bx = b[0] * cw, by = b[1] * ch, px = p[0] * cw, py = p[1] * ch;
+      const L = Math.hypot(bx - ax, by - ay);
+      if (L < 1e-6) continue;
+      const d = Math.abs((bx - ax) * (py - ay) - (by - ay) * (px - ax)) / L;
+      const r = d / Math.max(2, L * 0.012);
+      if (r < bestR) { bestR = r; best = i; }
+    }
+    if (best < 0 || bestR > 1) break;
+    out = out.filter((_, i) => i !== best);
+  }
+  return out;
+}
+
 // 켜진 면들의 배치: px 좌표, 그릴 수 있는지(볼록·넓이), 단위 정사각형→면 호모그래피, 박스 순위, 전체 범위.
 // cw, ch = 출력 공간(컨테이너) 크기 px.
 export function computeLayout(st, cw, ch) {
   const layers = Array.isArray(st.layers) && st.layers.length ? st.layers : [baseLayer()];
   const lIndex = new Map(layers.map((l, i) => [l.id, i]));
   const all = [];
-  st.surfaces.forEach((s, idx) => {
-    if (!s.enabled) return;
+  st.surfaces.forEach((s0, idx) => {
+    if (!s0.enabled) return;
+    // 거의 일직선 위에 찍힌 꼭짓점(실수로 더한 점)은 빼고 본다 → 사실상 사각형이면 원근 사각형으로 그림
+    const flat = s0.shape === 'ellipse' ? s0.corners : dropFlatPoints(s0.corners, cw, ch);
+    const s = flat === s0.corners ? s0 : { ...s0, corners: flat };
     // poly = 실제 면 모양(꼭짓점 3~16개, 원이면 타원 둘레 점), corners = 효과를 그리는 사각 틀 (사각형이면 poly 그대로)
     const ellipse = s.shape === 'ellipse' && s.corners.length === 4;
     const corners = surfaceFrame(s.corners);

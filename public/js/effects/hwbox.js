@@ -98,16 +98,27 @@ function solveCamera(pairs) {
   const p = Array.from(b, (v, i) => v / A[i][i]);
   return [...p, 1];
 }
+// 기준 그림: 위에서 살짝 내려다본, 모서리를 정면으로 둔 상자의 두 면 (왼쪽 면 x 0..1, 오른쪽 면 x 1..2)
+const CAN_L = [[0, 0.08], [1, 0], [1, 1], [0, 0.86]], CAN_R = [[1, 0], [2, 0.08], [2, 0.86], [1, 1]];
+let CAN_P = null;
+function canonCamera() {
+  if (!CAN_P) {
+    const l = CAN_L, r = CAN_R;
+    CAN_P = solveCamera([
+      [[0, 1, 0], l[0]], [[1, 1, 0], l[1]], [[1, 0, 0], l[2]], [[0, 0, 0], l[3]],
+      [[1, 1, 0], r[0]], [[1, 1, 1], r[1]], [[1, 0, 1], r[2]], [[1, 0, 0], r[3]],
+    ]);
+  }
+  return CAN_P;
+}
 function boxCamera(f, pr) {
   const key = JSON.stringify([pr.L.corners, pr.R.corners, f.corners, f.w, f.h]);
   let c = camCache.get(key);
   if (c !== undefined) return c;
-  const [l, r] = [pr.L.corners, pr.R.corners];
-  const P = solveCamera([
-    [[0, 1, 0], l[0]], [[1, 1, 0], l[1]], [[1, 0, 0], l[2]], [[0, 0, 0], l[3]],
-    [[1, 1, 0], r[0]], [[1, 1, 1], r[1]], [[1, 0, 1], r[2]], [[1, 0, 0], r[3]],
-  ]);
-  const Hl = solveHomography(f.corners, [[0, 0], [1, 0], [1, 1], [0, 1]]);   // 출력 → 이 면 캔버스(0..1)
+  // 안쪽은 늘 '모서리를 정면으로 본' 기준 그림으로 계산하고(안쪽 뒤 모서리가 두 면 이음매 바로 뒤에 오게),
+  // 면마다 그 기준 면 → 실제 면으로 옮겨 그림. 실제 면 각도가 한쪽으로 치우쳐도 릴스처럼 안쪽 세 면(왼벽 · 오른벽 · 바닥)이 보임.
+  const P = canonCamera();
+  const Hl = solveHomography(f.surface === pr.R ? CAN_R : CAN_L, [[0, 0], [1, 0], [1, 1], [0, 1]]);   // 기준 그림 → 이 면 캔버스(0..1)
   c = P && Hl ? { P, Hl, w: f.w, h: f.h } : null;
   if (camCache.size > 64) camCache.clear();
   camCache.set(key, c);

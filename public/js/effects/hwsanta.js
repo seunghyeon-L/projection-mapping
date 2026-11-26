@@ -6,6 +6,7 @@
 // 산타는 유니티 3D 에셋을 블렌더로 움직여 렌더한 시트(santa3d_*.png), 없으면 제미나이 그림(santa_*.png).
 // 좌표: 기둥 · 굴뚝 · 선물 상자 모두 '띠 좌표'(같은 박스 두 면을 이어 붙임, 가로 = 면 높이 단위, 세로 0..1).
 import { css } from './_shared.js';
+import { solveHomography, applyH } from '../homography.js';
 
 const BASE = '/_sian/winter/box/';
 const PICS = {};
@@ -22,10 +23,13 @@ const lerp = (a, b, k) => a + (b - a) * k;
 // 살금살금: n 걸음으로 나눠, 걸음마다 멈칫했다가 조심스럽게 내딛음
 const tiptoe = (p, n) => { p = clamp01(p) * n; const k = Math.floor(p), f = p - k; return Math.min(1, (k + ease(Math.max(0, (f - 0.35) / 0.65))) / n); };
 
-/* 산타의 지금 상태 (기둥 띠 좌표). a = 왼쪽 면 너비, W = 두 면 너비 합, yc = 굴뚝 꼭대기 높이(기둥 면 대비) */
-export function santaAt(t, a, W, yc) {
+/* 산타의 지금 상태 (기둥 띠 좌표). a = 왼쪽 면 너비, W = 두 면 너비 합,
+   g = 실제 배치에서 잰 값 { yc: 굴뚝 꼭대기 높이, xPop: 굴뚝이 기둥에 걸친 가운데, xB: 바닥에서 선물 상자 바로 앞 } (pillarGeo) */
+export function santaAt(t, a, W, g) {
   const u = ((t % CYCLE) + CYCLE) % CYCLE;
-  const xPop = a + (W - a) * 0.55, yTop = 0.17, xL = a * 0.5, yBot = 0.83;
+  if (typeof g === 'number') g = { yc: g };
+  const yc = g.yc, xPop = g.xPop ?? a + (W - a) * 0.55, yTop = 0.17, yBot = YBOT;
+  const xB = g.xB ?? W - 0.08, xL = Math.min(a * 0.5, xB);               // 내려오는 줄은 선물 상자를 가리지 않는 곳
   const seg = (t0, t1) => clamp01((u - t0) / (t1 - t0));
   if (u < 1.2) return null;                                                       // 연기만
   if (u < 2.8) { const k = seg(1.2, 1.7); return { pose: 'santa_pop', x: xPop, y: yc, s: ease(k) * (1 + 0.15 * Math.sin(Math.min(1, k) * Math.PI)), bob: Math.sin(u * 14) * 0.006 }; }   // 연기 속에서 튀어나와 콜록
@@ -37,11 +41,10 @@ export function santaAt(t, a, W, yc) {
   if (u < 10.8) { const k = Math.sin(seg(9.4, 10.8) * Math.PI); return { pose: 'santa_down', x: lerp(-0.12, 0.03, k), y: 0.4, s: 1 }; }                           // 빼꼼
   if (u < 11.6) { const k = ease(seg(11.0, 11.6)); return u < 11.0 ? null : { pose: 'santa_give', x: lerp(-0.15, xL, k), y: 0.42, s: 1, flip: 1 }; }               // 다시 나옴
   if (u < 15.0) { const k = tiptoe(seg(11.6, 15.0), 6); return { pose: 'santa_down', x: xL, y: lerp(0.42, yBot, k), s: 1 }; }                                       // 조심조심 내려감
-  const xB = W - 0.08;                                                                                                                                              // 선물 상자 바로 옆
   if (u < 16.2) { const k = ease(seg(15.0, 16.2)); return { pose: 'santa_give', x: lerp(xL, xB, k), y: yBot, s: 1 }; }                                             // 자루 안고 선물 상자로
   if (u < 17.4) { const k = seg(16.2, 17.4); return { pose: 'santa_give', x: xB + 0.015 * ease(k), y: yBot, s: 1, still: 5, lean: 0.12 * ease(k * 2) }; }         // 멈춰서 상자 속을 기웃
   if (u < 18.6) { const k = seg(17.4, 18.6); return { pose: 'santa_shock', x: xB - 0.04 * ease(k * 3), y: yBot - 0.09 * Math.sin(Math.PI * clamp01(k * 2.5)), s: 1, shake: 1 - k, bang: k }; }   // 진저맨 보고 깜짝! 펄쩍
-  if (u < 20.4) { const k = seg(18.6, 20.4); return { pose: 'santa_run', x: lerp(xB - 0.04, -0.35, Math.pow(k, 1.3)), y: yBot, s: 1, dust: k }; }               // 허둥지둥 줄행랑
+  if (u < 20.6) { const k = seg(18.6, 20.6); return { pose: 'santa_run', x: lerp(xB - 0.04, -0.32, k * k), y: yBot, s: 1, dust: k }; }               // 허둥지둥 줄행랑
   return null;
 }
 // 그을음 연기 세기 (0..1): 튀어나올 때 짙게, 나머지는 굴뚝에서 피어오르는 정도
@@ -75,14 +78,17 @@ const SHEET = { santa_pop: 'santa3d_pop.png', santa_sneak: 'santa3d_sneak.png', 
   santa_shock: 'santa3d_shock.png', santa_run: 'santa3d_run.png' };
 const OLD_PICS = new Set(['santa_pop', 'santa_sneak', 'santa_down', 'santa_give']);   // 제미나이 그림 한 장짜리 (시트를 못 불러올 때 대신)
 const SHEET_N = 16, SHEET_FPS = 12, FPS = { santa_run: 22, santa_shock: 16 };
-const SANTA_TALL = 0.22;                               // 산타 키 (기둥 면 높이 대비) — 빨간 벽돌 위에서 잘 보이게 흰 테두리 빛도 줌
-export function drawSantaPillar(ctx, w, h, t, seg, yc) {
+const SANTA_TALL = 0.22;
+const YBOT = 0.83;                                     // 바닥을 걷는 높이 (기둥 면 대비)                               // 산타 키 (기둥 면 높이 대비) — 빨간 벽돌 위에서 잘 보이게 흰 테두리 빛도 줌
+export function drawSantaPillar(ctx, w, h, t, seg, geo) {
+  if (typeof geo === 'number') geo = { yc: geo };
+  const yc = geo.yc;
   const sx = w / seg.len, a = seg.x0 > 1e-6 ? seg.x0 : seg.len, W = seg.W;
   ctx.save();
   ctx.scale(sx, h);
   ctx.translate(-seg.x0, 0);
   // 그을음 연기: 굴뚝 꼭대기 옆(오른쪽 면)에서 뭉게뭉게 피어올라 위로 흩어짐
-  const sm = smokeAt(t), xs = a + (W - a) * 0.55;
+  const sm = smokeAt(t), xs = geo.xPop ?? a + (W - a) * 0.55;
   for (let k = 0; k < 14; k++) {
     const life = 3.2, ph = ((t + k * (life / 14)) % life) / life;
     const r1 = Math.sin(k * 91.7) * 43758.5; const rnd = r1 - Math.floor(r1);
@@ -104,7 +110,7 @@ export function drawSantaPillar(ctx, w, h, t, seg, yc) {
     ctx.restore();
   }
   // 산타
-  const st = santaAt(t, a, W, yc);
+  const st = santaAt(t, a, W, geo);
   // 3D 산타(유니티 에셋 → 블렌더 렌더) 스프라이트 시트가 있으면 그것, 없으면 제미나이 그림 한 장
   const sheet = st && pic(SHEET[st.pose]);
   const im = st && (sheet || (OLD_PICS.has(st.pose) ? pic(st.pose + '.png') : null));   // 놀람·줄행랑은 3D 시트만 있음
@@ -250,4 +256,60 @@ export function chimneyLevel(f, pillarBox) {
     if (best == null || miny < best) best = miny;
   }
   return best == null ? 0.35 : Math.max(0.2, Math.min(0.7, (best - top) / Math.max(1e-6, bot - top)));
+}
+
+/* 실제 배치에서 산타 길 재기 (기둥 띠 좌표). 상자가 기둥 앞에 겹쳐 놓였으면(사진 속 실제 배치):
+   - 굴뚝 = 기둥 면 위에 윗변이 걸친 상자 중 가장 높은 것 → 그 윗변 높이(yc)와 걸친 곳의 가운데(xPop)
+   - 선물 상자 = 산타가 바닥을 걷는 높이에서 기둥을 가리기 시작하는 곳 → 그 바로 앞(xB)에서 멈춰 기웃
+   겹친 상자가 없으면(상자가 기둥 옆에 붙어 있으면) 예전처럼 옆 상자 윗변 · 기둥 오른쪽 끝. */
+const UNIT = [[0, 0], [1, 0], [1, 1], [0, 1]];
+const isQuad = (s) => s && s.shape !== 'ellipse' && Array.isArray(s.corners) && s.corners.length === 4;
+const midX = (s) => s.corners.reduce((q, c) => q + c[0], 0) / s.corners.length;
+function inPoly([x, y], pts) {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [xi, yi] = pts[i], [xj, yj] = pts[j];
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+export function pillarGeo(f, seg) {
+  const W = seg.W, a = seg.x0 > 1e-6 ? seg.x0 : seg.len;
+  const me = f.surface, list = f.peers || [];
+  const out = { yc: chimneyLevel(f, me ? me.box : null), xPop: a + (W - a) * 0.55, xB: W - 0.08 };
+  if (!me) return out;
+  const pq = list.filter((s) => isQuad(s) && s.box === me.box && s.face !== 'top').sort((p, q) => midX(p) - midX(q));
+  if (!pq.length) return out;
+  const faces = (pq.length >= 2 ? [{ s: pq[0], x0: 0, len: a }, { s: pq[pq.length - 1], x0: a, len: W - a }] : [{ s: pq[0], x0: 0, len: W }])
+    .map((F) => ({ ...F, H: solveHomography(UNIT, F.s.corners), Hi: solveHomography(F.s.corners, UNIT) }));
+  if (faces.some((F) => !F.H || !F.Hi)) return out;
+  const toScreen = (bx, by) => { const F = faces.length > 1 && bx < a ? faces[0] : faces[faces.length - 1]; return applyH(F.H, [(bx - F.x0) / F.len, by]); };
+  const toBand = (P) => {
+    for (let i = faces.length - 1; i >= 0; i--) {
+      const F = faces[i], [u, v] = applyH(F.Hi, P);
+      if (u >= -0.002 && u <= 1.002 && v >= -0.002 && v <= 1.002) return [F.x0 + u * F.len, v];
+    }
+    return null;
+  };
+  const occ = list.filter((s) => isQuad(s) && s.box !== me.box && s.face !== 'top');
+  // 굴뚝
+  let best = null;
+  for (const s of occ) {
+    const [p1, p2] = [...s.corners].sort((p, q) => p[1] - q[1]);
+    const hits = [];
+    for (let k = 0; k <= 20; k++) {
+      const b = toBand([p1[0] + (p2[0] - p1[0]) * k / 20, p1[1] + (p2[1] - p1[1]) * k / 20]);
+      if (b && b[1] > 0.08 && b[1] < 0.92) hits.push(b);
+    }
+    if (hits.length < 3) continue;
+    const yc = hits.reduce((q, b) => q + b[1], 0) / hits.length, x = hits.reduce((q, b) => q + b[0], 0) / hits.length;
+    if (!best || yc < best.yc) best = { yc, xPop: x };
+  }
+  if (best) { out.yc = Math.max(0.12, Math.min(0.75, best.yc)); out.xPop = best.xPop; }
+  // 선물 상자 (바닥 높이에서 기둥을 가리기 시작하는 곳)
+  for (let k = 0; k <= 80; k++) {
+    const bx = (W * k) / 80;
+    if (occ.some((s) => inPoly(toScreen(bx, YBOT), s.corners))) { out.xB = Math.max(0.05, bx - 0.075); break; }
+  }
+  return out;
 }
