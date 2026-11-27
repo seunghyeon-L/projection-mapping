@@ -11,6 +11,7 @@ import { drawChaseBox, drawBoxGrid, boxStyle, bandSeg, BOX_CHOICES, setBoxTheme 
 import { drawBandFace, drawPipe, drawFall } from './hwflow.js';
 import { drawChimney } from './hwsanta.js';
 import { drawSpiralFace, drawSpiralTop } from './hwspiral.js';
+import { drawDoor } from './hwdoor.js';
 
 export const PARAMS = [
   { key: 'step', label: '풍선 사이 간격(초)', type: 'range', min: 0.15, max: 1.5, step: 0.05, default: 0.45 },
@@ -600,7 +601,8 @@ function drawBoxFace(f, p) {
   const triTop = style.kind === 'spiral' && ((f.surface && f.surface.corners && f.surface.corners.length === 3) || f.face === 'top');
   if (f.face === 'top' && !triTop) return;
   const draw = (age) => {
-    if (style.kind === 'spiral') { if (triTop) drawSpiralTop(f, p.theme, age); else drawSpiralFace(f, bandSeg(f), p.theme, age); }
+    if (style.kind === 'door') drawDoor(f, p.theme, age);
+    else if (style.kind === 'spiral') { if (triTop) drawSpiralTop(f, p.theme, age); else drawSpiralFace(f, bandSeg(f), p.theme, age); }
     else if (style.kind === 'pipe') drawPipe(f, style.pal, age);
     else if (style.kind === 'fall') drawFall(f, bandSeg(f), age, p.theme);
     else if (style.kind === 'chimney') drawChimney(f, bandSeg(f), age);
@@ -611,7 +613,7 @@ function drawBoxFace(f, p) {
   // 격자 → 효과로 바뀌는 차례: 릴스(8.2~10.5초)처럼 액체가 위에서 내려오는 순서
   //   기둥 슬라임 폭포 → 슬라임 띠(위 상자) → 고양이와 쥐(큰 상자) → 호박 · 마녀 띠(옆 상자)
   //   (크리스마스: 기둥 눈 → 트리 띠(위 상자) → 고양이와 쥐 → 사탕 · 눈 띠)
-  const stage = style.kind === 'fall' || style.kind === 'pipe' || style.kind === 'spiral' ? 0 : style.kind === 'chimney' ? 1
+  const stage = style.kind === 'fall' || style.kind === 'pipe' || style.kind === 'spiral' || style.kind === 'door' ? 0 : style.kind === 'chimney' ? 1
     : style.kind === 'band' ? ({ [TH.bands[1]]: 1, [TH.bands[0]]: 3, [TH.bands[2]]: 4 }[style.pal] ?? 3) : 2;
   const sw = p.swapAt + stage * FLOW_GAP;
   if (t < sw) { if (style.kind === 'chase' && t >= 0.1 + i * p.step && drawBoxGrid(f)) return; drawWall(f, { ...p, stem: false, wallAt: Math.min(p.wallAt, 0.1 + i * p.step) }); return; }

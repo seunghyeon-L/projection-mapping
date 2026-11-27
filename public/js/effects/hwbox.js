@@ -218,6 +218,7 @@ export const BOX_CHOICES = [
   { value: 'fall', label: '기둥 (할로윈 돌기둥 · 크리스마스 눈 굴뚝)' },
   { value: 'pipe', label: '파이프' },
   { value: 'spiral', label: '삼각 나선 기둥 (유령·박쥐 / 사탕 줄무늬)' },
+  { value: 'door', label: '문 · 포털 영상 (할로윈 박쥐 / 크리스마스 고래)' },
 ];
 export function boxStyle(f, chars) {
   const me = f.surface;
@@ -231,6 +232,7 @@ export function boxStyle(f, chars) {
   if (pick === 'box_chase') return { kind: 'chase' };
   if (pick === 'box_chimney') return { kind: 'chimney' };
   if (pick === 'spiral') return { kind: 'spiral' };
+  if (pick === 'door') return { kind: 'door' };
   if (pick && pick.startsWith('box_')) return { kind: 'band', pal: pick.slice(4) };
   // 삼각형 면이 있는 박스 = 삼각기둥 → 나선 기둥 (앞 두 면 + 위 삼각형)
   if (me && Array.isArray(f.peers) && hasTri(f.peers, me.box)) return { kind: 'spiral' };
